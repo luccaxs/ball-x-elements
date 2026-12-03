@@ -1,0 +1,17 @@
+{
+  "name": "Ball x Elements",
+  "short_name": "BallxElem",
+  "description": "Dark Fantasy Elemental Arena RPG 2D — by AXIO Solutions",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#110f10",
+  "theme_color": "#1b1817",
+  "icons": [
+    {
+      "src": "./assets/axio-icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+import { ElementId, Side } from './types';
+
+export type ProjectileStyle =
+  | 'fireball'
+  | 'plasma_orb'
+  | 'water_wave'
+  | 'ice_shard'
+  | 'rock_lance'
+  | 'crystal_shard'
+  | 'wind_blade'
+  | 'solar_bolt'
+  | 'void_orb'
+  | 'singularity'
+  | 'acid_glob'
+  | 'spore_pod';
+
+let nextProjId = 1;
+
+export interface SpellProjectileParams {
+  owner: Side;
+  element: ElementId;
+  style: ProjectileStyle;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  damage: number;
+  life: number;
+  bouncesLeft?: number;
+  homingStrength?: number;
+  pierce?: boolean;
+  clashPower?: number;
+  knockback?: number;
+  isUltimate?: boolean;
+}
+
+export class SpellProjectile {
+  public readonly id: number;
+  public readonly owner: Side;
+  public readonly element: ElementId;
+  public readonly style: ProjectileStyle;
+
+  public x: number;
+  public y: number;
+  public vx: number;
+  public vy: number;
+  public radius: number;
+  public damage: number;
+  public life: number;
+  public readonly maxLife: number;
+  public bouncesLeft: number;
+  public homingStrength: number;
+  public pierce: boolean;
+  public clashPower: number;
+  public knockback: number;
+  public isUltimate: boolean;
+
+  public age = 0;
+  public angle: number;
+  public trailAccum = 0;
+  public hitTargetIds: Set<string> = new Set();
+
+  constructor(p: SpellProjectileParams) {
+    this.id = nextProjId++;
+    this.owner = p.owner;
+    this.element = p.element;
+    this.style = p.style;
+    this.x = p.x;
+    this.y = p.y;
+    this.vx = p.vx;
+    this.vy = p.vy;
+    this.radius = p.radius;
+    this.damage = p.damage;
+    this.life = p.life;
+    this.maxLife = p.life;
+    this.bouncesLeft = p.bouncesLeft ?? 0;
+    this.homingStrength = p.homingStrength ?? 0;
+    this.pierce = p.pierce ?? false;
+    this.clashPower = p.clashPower ?? 1;
+    this.knockback = p.knockback ?? 75;
+    this.isUltimate = p.isUltimate ?? false;
+    this.angle = Math.atan2(p.vy, p.vx);
+  }
+}
