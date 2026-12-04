@@ -1565,7 +1565,7 @@ export class GameEngine {
       const dust = 5 + Math.floor(Math.random() * 5);
       this.store.addGemDust(dust);
       this.gemMineDustEarned += dust;
-      this.spawnFloat(mob.x, mob.y - 14, `+${dust}💎`, '#73eff7', true);
+      this.spawnFloat(mob.x, mob.y - 14, `+${dust} FRAG`, '#73eff7', true);
       if (Math.random() < 0.26) {
         const gem = this.store.grantRandomGem();
         this.gemMineGemsDropped += 1;
@@ -1578,7 +1578,7 @@ export class GameEngine {
     // PvE: ZERO XP! Ouro & Baús controlados exclusivamente pela Árvore de Habilidades!
     const res = this.store.recordPveMobKill(mob.goldBase, mob.kind === 'boss');
     if (res.goldEarned > 0) {
-      this.spawnFloat(mob.x, mob.y - 6, `+${res.goldEarned}🪙`, '#dfbe82');
+      this.spawnFloat(mob.x, mob.y - 6, `+${res.goldEarned} OURO`, '#dfbe82');
     }
 
     if (res.chestDropped) {

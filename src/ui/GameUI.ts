@@ -13,7 +13,6 @@ import {
   getUpgradeCost,
   MAX_WEAPON_UPGRADE,
   RARITY_META,
-  SKILL_TREE,
 } from '../core/ItemDatabase';
 import {
   COLISEUM_ROUNDS,
@@ -31,6 +30,18 @@ import {
 } from '../core/types';
 import { PixelAudio } from '../audio/PixelAudio';
 import { ArenaRenderer } from '../render/ArenaRenderer';
+import {
+  activeSkillIco,
+  chestIco,
+  elemIco,
+  gemIco,
+  getActiveSkillIconUrl,
+  getUiIconUrl,
+  itemIco,
+  slotPlaceholderIco,
+  talentIco,
+  uiIco,
+} from '../render/PixelIcons';
 import { mountBootSequence } from './BootOverlay';
 
 type DrawerKind = null | 'status' | 'build' | 'gems' | 'skills' | 'shop' | 'coliseum';
@@ -74,6 +85,7 @@ export class GameUI {
     });
 
     this.mountShell();
+    this.bindKeyboardHotkeys();
     this.startLoop();
     mountBootSequence(this.shell, this.audio, () => {
       this.syncTopHud();
@@ -85,27 +97,43 @@ export class GameUI {
     return document.getElementById('phone-shell')!;
   }
 
+  private bindKeyboardHotkeys(): void {
+    window.addEventListener('keydown', (e) => {
+      if (e.repeat) return;
+      if (e.key === '1' || e.key === '2' || e.key === '3') {
+        const slot = (Number(e.key) - 1) as 0 | 1 | 2;
+        this.engine.triggerActiveSkill(slot);
+        this.syncSkillCooldowns();
+      } else if (e.key === '4' || e.key === 'a' || e.key === 'A') {
+        const active = this.store.toggleAutoCast();
+        this.audio.unlock();
+        this.audio.playClick();
+        this.showToast(active ? 'Auto-Cast ATIVADO' : 'Auto-Cast DESATIVADO');
+      }
+    });
+  }
+
   private mountShell(): void {
     this.root.innerHTML = `
       <div class="phone-shell" id="phone-shell">
         <div class="top-hud">
           <div class="hud-main-row">
             <div class="portrait-cluster">
-              <div class="portrait-box df-frame" id="btn-portrait-status" title="Abrir Status">
+              <div class="portrait-box df-frame" id="btn-portrait-status" title="Abrir Status e Equipamentos">
                 <div class="portrait-orb" id="hud-portrait-orb"></div>
                 <span class="portrait-lvl" id="hud-hero-lvl">Nv.1</span>
               </div>
               <div class="tapered-bars">
                 <div class="tbar-row">
-                  <span class="tbar-ico" style="color:#d94646">♥</span>
+                  <span class="tbar-ico">${uiIco('hp', 10)}</span>
                   <div class="tbar-track w-hp"><div class="tbar-fill hp" id="bar-hp" style="width:100%"></div></div>
                 </div>
                 <div class="tbar-row">
-                  <span class="tbar-ico" style="color:#468ce0">✦</span>
+                  <span class="tbar-ico">${uiIco('ult', 10)}</span>
                   <div class="tbar-track w-mana"><div class="tbar-fill mana" id="bar-ult" style="width:0%"></div></div>
                 </div>
                 <div class="tbar-row">
-                  <span class="tbar-ico" style="color:#4fb86c">❖</span>
+                  <span class="tbar-ico">${uiIco('xp', 10)}</span>
                   <div class="tbar-track w-xp"><div class="tbar-fill xp" id="bar-xp" style="width:0%"></div></div>
                 </div>
               </div>
@@ -114,12 +142,12 @@ export class GameUI {
             <div class="hud-right-col">
               <div class="page-plaque df-frame" id="hud-stage-plaque">ANDAR 1</div>
               <div class="hud-sub-tools">
-                <span class="res-badge" id="hud-gold">🪙0</span>
-                <span class="res-badge gem" id="hud-dust">💎0</span>
-                <span class="res-badge sp" id="hud-sp">⭐0</span>
+                <span class="res-badge" id="hud-gold">${uiIco('gold', 11)}<span id="hud-gold-val">0</span></span>
+                <span class="res-badge gem" id="hud-dust">${uiIco('shard', 11)}<span id="hud-dust-val">0</span></span>
+                <span class="res-badge sp" id="hud-sp">${uiIco('sp', 11)}<span id="hud-sp-val">0</span></span>
                 <button class="tiny-tool" id="btn-speed">1x</button>
-                <button class="tiny-tool" id="btn-mute">🔊</button>
-                <button class="tiny-tool hidden" id="btn-exit-mode" style="color:#d94646;border-color:#8e2323">↩</button>
+                <button class="tiny-tool" id="btn-mute" title="Alternar Áudio">${uiIco('sound_on', 12)}</button>
+                <button class="tiny-tool hidden" id="btn-exit-mode" title="Voltar ao Farm PvE" style="border-color:#8e2323">${uiIco('return', 12)}</button>
               </div>
             </div>
           </div>
@@ -131,35 +159,35 @@ export class GameUI {
           <canvas id="live-canvas"></canvas>
         </div>
 
-        <!-- BARRA DE 3 HABILIDADES ATIVAS DA ARMA + AUTO CAST -->
+        <!-- REFERÊNCIA #2: SKILL CASTING HUD PIXEL ART (1, 2, 3 + AUTO) -->
         <div class="skill-hotbar" id="skill-hotbar"></div>
 
         <div class="drawer-sheet hidden" id="drawer-sheet">
           <div class="drawer-header">
             <span class="drawer-title" id="drawer-title">STATUS</span>
-            <button class="df-btn small crimson" id="btn-close-drawer">✕</button>
+            <button class="df-btn small crimson" id="btn-close-drawer">X</button>
           </div>
           <div class="drawer-body" id="drawer-body"></div>
         </div>
 
         <div class="bottom-dock">
           <button class="dock-btn" data-drawer="status">
-            <span class="ico">📜</span><span>STATUS</span>
+            <span class="ico">${uiIco('tab_status', 16)}</span><span>STATUS</span>
           </button>
           <button class="dock-btn" data-drawer="build">
-            <span class="ico">⚔️</span><span>BUILD</span>
+            <span class="ico">${uiIco('tab_build', 16)}</span><span>BUILD</span>
           </button>
           <button class="dock-btn" data-drawer="gems">
-            <span class="ico">💎</span><span>GEMAS</span>
+            <span class="ico">${uiIco('tab_gems', 16)}</span><span>GEMAS</span>
           </button>
           <button class="dock-btn" data-drawer="skills" id="dock-skills">
-            <span class="ico">🌿</span><span>SKILLS</span>
+            <span class="ico">${uiIco('tab_skills', 16)}</span><span>SKILLS</span>
           </button>
           <button class="dock-btn" data-drawer="shop">
-            <span class="ico">🏛️</span><span>LOJA</span>
+            <span class="ico">${uiIco('tab_shop', 16)}</span><span>LOJA</span>
           </button>
           <button class="dock-btn" data-drawer="coliseum">
-            <span class="ico">👑</span><span>COLISEU</span>
+            <span class="ico">${uiIco('tab_coliseum', 16)}</span><span>COLISEU</span>
           </button>
         </div>
       </div>
@@ -185,7 +213,7 @@ export class GameUI {
     document.getElementById('btn-mute')?.addEventListener('click', () => {
       this.audio.setMuted(!this.audio.muted);
       const b = document.getElementById('btn-mute');
-      if (b) b.textContent = this.audio.muted ? '🔇' : '🔊';
+      if (b) b.innerHTML = uiIco(this.audio.muted ? 'sound_off' : 'sound_on', 12);
     });
 
     document.getElementById('btn-exit-mode')?.addEventListener('click', () => {
@@ -212,7 +240,7 @@ export class GameUI {
     this.syncTopHud();
   }
 
-  // === BARRA DE 3 HABILIDADES ATIVAS + BOTÃO AUTO ===
+  // === REFERÊNCIA #2: BARRA DE 3 HABILIDADES ATIVAS PIXEL ART + AUTO ===
 
   private renderSkillHotbar(): void {
     const bar = document.getElementById('skill-hotbar');
@@ -225,21 +253,29 @@ export class GameUI {
       ${skills
         .map(
           (sk, idx) => `
-            <button class="active-skill-btn ready" id="sk-btn-${idx}" data-cast-skill="${idx}" title="${sk.name}: ${sk.description}">
-              <div class="skill-cd-mask" id="sk-mask-${idx}" style="height:0%"></div>
-              <span class="skill-btn-ico">${sk.icon}</span>
-              <div class="skill-btn-meta">
-                <span class="skill-btn-name">${sk.shortName}</span>
-                <span class="skill-btn-cd" id="sk-cd-${idx}">PRONTO</span>
-              </div>
-            </button>
+            <div class="skill-slot-wrap">
+              <button class="active-skill-btn ready" id="sk-btn-${idx}" data-cast-skill="${idx}" title="${sk.name}: ${sk.description}">
+                <div class="skill-art-clip">
+                  <img class="skill-art-img" src="${getActiveSkillIconUrl(sk.id)}" alt="${sk.shortName}" draggable="false" />
+                  <div class="skill-cd-mask" id="sk-mask-${idx}" style="height:0%"></div>
+                  <span class="skill-cd-big" id="sk-cd-${idx}"></span>
+                </div>
+                <span class="skill-keybind">${idx + 1}</span>
+              </button>
+              <span class="skill-slot-lbl" style="color:${sk.color}">${sk.shortName}</span>
+            </div>
           `
         )
         .join('')}
-      <button class="auto-cast-btn ${autoOn ? 'on' : ''}" id="btn-auto-cast" title="Ligar/Desligar Auto-Cast das 3 habilidades">
-        <span>${autoOn ? '✦' : '◇'}</span>
-        <span>AUTO</span>
-      </button>
+      <div class="skill-slot-wrap">
+        <button class="auto-cast-btn ${autoOn ? 'on' : ''}" id="btn-auto-cast" title="Ativar/Desativar Auto-Cast (Tecla A)">
+          <div class="skill-art-clip">
+            <img class="skill-art-img" src="${getUiIconUrl(autoOn ? 'auto_on' : 'auto_off')}" alt="AUTO" draggable="false" />
+          </div>
+          <span class="skill-keybind" style="color:${autoOn ? '#82f5a0' : '#cfc6b8'}">A</span>
+        </button>
+        <span class="skill-slot-lbl" style="color:${autoOn ? '#56c473' : '#9e9384'}">${autoOn ? 'AUTO ON' : 'AUTO'}</span>
+      </div>
     `;
 
     bar.querySelectorAll<HTMLButtonElement>('[data-cast-skill]').forEach((btn) => {
@@ -274,12 +310,12 @@ export class GameUI {
         btn.classList.remove('ready');
         btn.classList.add('on-cd');
         mask.style.height = `${Math.min(100, Math.round((rem / max) * 100))}%`;
-        cdTxt.textContent = `${rem.toFixed(1)}s`;
+        cdTxt.textContent = rem >= 1 ? `${Math.ceil(rem)}` : rem.toFixed(1);
       } else {
         btn.classList.add('ready');
         btn.classList.remove('on-cd');
         mask.style.height = '0%';
-        cdTxt.textContent = 'PRONTO';
+        cdTxt.textContent = '';
       }
     }
   }
@@ -334,9 +370,9 @@ export class GameUI {
     };
 
     setTxt('hud-hero-lvl', `Nv.${d.heroLevel}`);
-    setTxt('hud-gold', `🪙${d.gold}`);
-    setTxt('hud-dust', `💎${d.gemDust}`);
-    setTxt('hud-sp', `⭐${d.skillPoints}`);
+    setTxt('hud-gold-val', `${d.gold}`);
+    setTxt('hud-dust-val', `${d.gemDust}`);
+    setTxt('hud-sp-val', `${d.skillPoints}`);
 
     setW('bar-hp', (p1.hp / p1.maxHp) * 100);
     setW('bar-ult', p1.ultCharge);
@@ -375,10 +411,14 @@ export class GameUI {
       const p2 = this.engine.p2;
       const p2Pct = Math.round((p2.hp / p2.maxHp) * 100);
       meta.innerHTML = `
-        <span style="color:${pal.light}">${p1.loadout.weaponName} +${p1.loadout.weaponUpgrade} (${p1.hp})</span>
+        <span style="display:inline-flex;align-items:center;gap:4px;color:${pal.light}">
+          ${elemIco(p1.elementId, 11)} ${p1.loadout.weaponName} +${p1.loadout.weaponUpgrade} (${p1.hp})
+        </span>
         <div style="display:flex;align-items:center;gap:5px">
-          <span style="color:${this.engine.coliseumIsBoss ? '#dfbe82' : '#d94646'}">${this.engine.coliseumIsBoss ? '👑 ' : ''}${this.engine.coliseumOpponentName} (${p2.hp})</span>
-          <div style="width:52px;height:6px;background:#0d0b0b;border:1px solid #4c3f30">
+          <span style="display:inline-flex;align-items:center;gap:3px;color:${this.engine.coliseumIsBoss ? '#dfbe82' : '#d94646'}">
+            ${this.engine.coliseumIsBoss ? uiIco('boss_skull', 11) : ''} ${this.engine.coliseumOpponentName} (${p2.hp})
+          </span>
+          <div style="width:48px;height:6px;background:#0d0b0b;border:1px solid #4c3f30">
             <div style="height:100%;width:${p2Pct}%;background:#d94646"></div>
           </div>
         </div>
@@ -389,7 +429,9 @@ export class GameUI {
         .map((n) => `<span class="wave-pip ${n === 4 ? 'boss' : ''} ${w >= n ? 'done' : ''}"></span>`)
         .join('');
       meta.innerHTML = `
-        <span style="color:${pal.light}">${p1.loadout.weaponName} +${p1.loadout.weaponUpgrade} · ⚡${this.store.getBuildPower()}</span>
+        <span style="display:inline-flex;align-items:center;gap:4px;color:${pal.light}">
+          ${elemIco(p1.elementId, 11)} ${p1.loadout.weaponName} +${p1.loadout.weaponUpgrade} · ${uiIco('power', 11)} ${this.store.getBuildPower()}
+        </span>
         <div class="wave-pips">
           <span>${this.engine.mode === 'gem_mine' ? 'GEODOS' : w === 4 ? 'CHEFE' : `ONDA ${w}/3`}</span>
           ${this.engine.mode === 'farm' ? pips : ''}
@@ -405,27 +447,27 @@ export class GameUI {
     const body = document.getElementById('drawer-body')!;
 
     if (this.openDrawer === 'status') {
-      titleEl.textContent = '📜 STATUS & EQUIPAMENTOS';
+      titleEl.innerHTML = `${uiIco('tab_status', 14)} STATUS & EQUIPAMENTOS`;
       this.renderStatusDrawer(body);
     } else if (this.openDrawer === 'build') {
-      titleEl.textContent = '⚔️ ARSENAL, ALMAS & FORJA (+12)';
+      titleEl.innerHTML = `${uiIco('tab_build', 14)} ARSENAL, ALMAS & FORJA (+12)`;
       this.renderBuildDrawer(body);
     } else if (this.openDrawer === 'gems') {
-      titleEl.textContent = '💎 GEMAS, FUSÃO & MINA';
+      titleEl.innerHTML = `${uiIco('tab_gems', 14)} GEMAS, FUSÃO & MINA`;
       this.renderGemsDrawer(body);
     } else if (this.openDrawer === 'skills') {
-      titleEl.textContent = '🌿 ÁRVORE DE HABILIDADES';
+      titleEl.innerHTML = `${uiIco('tab_skills', 14)} ÁRVORE DE TALENTOS`;
       this.renderSkillsDrawer(body);
     } else if (this.openDrawer === 'shop') {
-      titleEl.textContent = '🏛️ MERCADOR & BAÚS';
+      titleEl.innerHTML = `${uiIco('tab_shop', 14)} MERCADOR & BAÚS`;
       this.renderShopDrawer(body);
     } else if (this.openDrawer === 'coliseum') {
-      titleEl.textContent = '👑 TORNEIO DO COLISEU';
+      titleEl.innerHTML = `${uiIco('tab_coliseum', 14)} TORNEIO DO COLISEU`;
       this.renderColiseumDrawer(body);
     }
   }
 
-  // --- GAVETA 1: STATUS (CRUZ + 5º SLOT ALMA + SKILLS DA ARMA + FICHA) ---
+  // --- GAVETA 1: REFERÊNCIA #3 (PAPERDOLL MMORPG + BP + SLOTS +12 + SOC. + FICHA COMPLETA) ---
 
   private renderStatusDrawer(body: HTMLElement): void {
     const d = this.store.data;
@@ -439,104 +481,137 @@ export class GameUI {
     const mItem = this.store.getItem(eq.amuletUid);
     const sItem = this.store.getItem(eq.soulUid);
 
-    const renderSlot = (slot: EquipSlot, label: string, item: OwnedItem | null, emptyIco: string) => {
+    const renderRpgSlot = (slot: EquipSlot, label: string, item: OwnedItem | null) => {
       const col = item ? RARITY_META[item.rarity].color : '#4c3f30';
       return `
-        <button class="pd-slot df-frame" style="border-color:${col}" data-jump-slot="${slot}" title="Abrir ${label}">
-          <span class="pd-slot-ico">${item ? item.icon : emptyIco}</span>
-          <span class="pd-slot-lvl" style="color:${col}">${item ? `+${item.upgrade}` : '—'}</span>
-          <span class="pd-slot-lbl">${label}</span>
+        <button class="rpg-slot-box ${item ? '' : 'empty'}" style="border-color:${col}" data-jump-slot="${slot}" title="Abrir ${label}">
+          ${item ? `<span class="rpg-plus-badge">+${item.upgrade}</span>` : ''}
+          ${item ? itemIco(item, 26) : slotPlaceholderIco(slot, 22)}
+          <span class="rpg-slot-tag">${label}</span>
         </button>
       `;
     };
 
-    const gemSocketsHtml: string[] = [];
+    const socBoxes: string[] = [];
     if (wItem) {
       for (let i = 0; i < wItem.gemSlots; i++) {
         const gUid = wItem.socketedGemUids[i];
         const gem = gUid ? this.store.getGem(gUid) : null;
-        gemSocketsHtml.push(
-          `<button class="pd-gem-mini df-frame" style="border-color:${gem ? GEM_CATALOG[gem.kind].color : '#4c3f30'};cursor:pointer" data-jump-gems="1">${
-            gem ? GEM_CATALOG[gem.kind].icon : '◇'
-          }</button>`
-        );
+        socBoxes.push(`
+          <button class="rpg-soc-box" style="border-color:${gem ? GEM_CATALOG[gem.kind].color : '#4c3f30'}" data-jump-gems="1" title="Abrir Gemas">
+            ${gem ? gemIco(gem.kind, gem.tier, 14) : uiIco('socket_empty', 12)}
+            <span>${gem ? `T${gem.tier}` : 'Soc.'}</span>
+          </button>
+        `);
       }
     }
 
     const activeSkills = this.engine.getActiveSkills();
     const nextXp = getXpForNextLevel(d.heroLevel);
+    const bp = this.store.getBuildPower();
 
     body.innerHTML = `
-      <div class="df-frame paperdoll-stage">
-        <div style="font-size:8px;color:#cfc6b8;line-height:1.5">
-          <div class="df-serif" style="font-size:10px;color:#e8cfa0;font-weight:700">Conjurador</div>
-          <div>Nível <strong style="color:#dfbe82">${d.heroLevel}</strong></div>
-          <div>XP ${d.heroXp}/${nextXp}</div>
-          <div>Poder <strong style="color:#7cc5f5">⚡${this.store.getBuildPower()}</strong></div>
-          <div style="margin-top:4px;color:${el.palette.light}">${el.name}</div>
-          <div style="font-size:7px;color:#9e9384">${l.archetype.toUpperCase()}</div>
-        </div>
-
-        <div>
-          <div class="cross-grid">
-            <div></div>
-            ${renderSlot('armor', 'ARMAD.', aItem, '🛡️')}
-            ${renderSlot('soul', 'ALMA', sItem, '👻')}
-            ${renderSlot('weapon', 'ARMA', wItem, '🪄')}
-            <div class="pd-slot df-frame center-orb">
-              <div class="portrait-orb" style="width:26px;height:26px;background:radial-gradient(circle at 32% 30%,${el.palette.highlight},${el.palette.mid} 55%,${el.palette.dark})"></div>
-            </div>
-            ${renderSlot('ring', 'ANEL', rItem, '💍')}
-            <div></div>
-            ${renderSlot('amulet', 'AMUL.', mItem, '📿')}
-            <div></div>
+      <div class="rpg-char-sheet">
+        <!-- ESQUERDA: PAPERDOLL + BP + EQUIPAMENTOS COM +12 + SOC. -->
+        <div class="rpg-paperdoll-pane df-frame">
+          <div class="rpg-pd-topbar">
+            <span class="bp-emblem">${uiIco('power', 11)} BP ${bp}</span>
+            <span class="rpg-hero-title">Conjurador</span>
           </div>
-          <div class="pd-gem-strip">${gemSocketsHtml.join('')}</div>
+
+          <div class="rpg-pd-body">
+            <div class="rpg-pd-col">
+              ${renderRpgSlot('weapon', 'ARMA', wItem)}
+              ${renderRpgSlot('armor', 'ARMAD', aItem)}
+              ${renderRpgSlot('ring', 'ANEL', rItem)}
+            </div>
+
+            <div class="rpg-hero-pedestal">
+              <div class="rpg-hero-aura" style="background:radial-gradient(circle, ${el.palette.mid}44 0%, transparent 72%)">
+                <div class="rpg-hero-sphere" style="background:radial-gradient(circle at 32% 30%,${el.palette.highlight},${el.palette.mid} 55%,${el.palette.dark})"></div>
+              </div>
+              <div class="rpg-pedestal-base"></div>
+              <span class="rpg-elem-pill" style="border-color:${el.palette.mid}">
+                ${elemIco(l.elementId, 11)}
+                <span style="color:${el.palette.light}">${el.shortName}</span>
+              </span>
+              <span style="font-size:6.5px;color:#9e9384">${l.archetype.toUpperCase()}</span>
+            </div>
+
+            <div class="rpg-pd-col">
+              ${renderRpgSlot('soul', 'ALMA', sItem)}
+              ${renderRpgSlot('amulet', 'AMUL', mItem)}
+              <button class="rpg-slot-box" style="border-color:#7f6849" data-jump-coliseum="1" title="Torneio do Coliseu">
+                ${uiIco('tab_coliseum', 22)}
+                <span class="rpg-slot-tag">D${d.tournament.difficulty}</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="rpg-soc-row">
+            ${socBoxes.join('')}
+          </div>
         </div>
 
-        <div style="font-size:8px;color:#cfc6b8;line-height:1.5;text-align:right">
-          <div class="df-serif" style="font-size:9px;color:#e8cfa0;font-weight:700">Progresso</div>
-          <div>Andar <strong>${d.floor}</strong></div>
-          <div>Máx <strong>A${d.maxFloor}</strong></div>
-          <div>Coliseu <strong>D${d.tournament.difficulty}</strong></div>
-          <div>Almas <strong>${d.tournament.completions}</strong></div>
-          ${
-            d.maxFloor > 1
-              ? `<div style="display:flex;justify-content:flex-end;gap:3px;margin-top:4px">
-                   <button class="tiny-tool" id="btn-floor-prev">◀</button>
-                   <button class="tiny-tool" id="btn-floor-next">▶</button>
-                 </div>`
-              : ''
-          }
+        <!-- DIREITA: FICHA DE ATRIBUTOS ESTILO MMORPG CLÁSSICO -->
+        <div class="rpg-stats-pane df-frame">
+          <div class="rpg-stats-head">
+            <span>Nv.${d.heroLevel}</span>
+            <span style="font-size:7px;color:#72db8e">XP ${d.heroXp}/${nextXp}</span>
+          </div>
+
+          <div class="rpg-stat-line"><span>HP Máx</span><strong>${el.maxHp + l.bonusHp}</strong></div>
+          <div class="rpg-stat-line"><span>Escudo</span><strong>${el.startShield + l.bonusShield}</strong></div>
+          <div class="rpg-stat-line"><span>Ataque</span><strong>${Math.round(l.damageMult * 100)}%</strong></div>
+          <div class="rpg-stat-line"><span>Vel. Cast</span><strong>${Math.round(l.castSpeedMult * 100)}%</strong></div>
+          <div class="rpg-stat-line"><span>Projéteis</span><strong>${1 + l.extraProjectiles}x</strong></div>
+
+          <div class="rpg-stats-sep"></div>
+
+          <div class="rpg-stat-line"><span>Crítico</span><strong style="color:#ffe07d">${Math.round(l.critChance * 100)}%</strong></div>
+          <div class="rpg-stat-line"><span>Vampirismo</span><strong style="color:#ff8a95">${Math.round(l.lifesteal * 100)}%</strong></div>
+          <div class="rpg-stat-line"><span>Vel. Arena</span><strong>${Math.round(l.moveSpeedMult * 100)}%</strong></div>
+          <div class="rpg-stat-line"><span>Carga Ult</span><strong style="color:#7cc5f5">${Math.round(l.ultChargeMult * 100)}%</strong></div>
+
+          <div class="rpg-stats-sep"></div>
+
+          <div class="rpg-stat-line"><span>Ouro PvE</span><strong style="color:${l.mobGoldLevel > 0 ? '#dfbe82' : '#9e9384'}">${l.mobGoldLevel > 0 ? `Nv.${l.mobGoldLevel}` : 'Bloq.'}</strong></div>
+          <div class="rpg-stat-line"><span>Baús PvE</span><strong style="color:${l.chestHunterLevel > 0 ? '#c47cf0' : '#9e9384'}">${l.chestHunterLevel > 0 ? `Nv.${l.chestHunterLevel}` : 'Chefe'}</strong></div>
+          <div class="rpg-stat-line">
+            <span>Andar ${d.floor}/${d.maxFloor}</span>
+            ${
+              d.maxFloor > 1
+                ? `<span style="display:inline-flex;gap:3px">
+                     <button class="tiny-tool" style="min-height:15px;padding:0 4px" id="btn-floor-prev">&lt;</button>
+                     <button class="tiny-tool" style="min-height:15px;padding:0 4px" id="btn-floor-next">&gt;</button>
+                   </span>`
+                : `<strong>A1</strong>`
+            }
+          </div>
         </div>
       </div>
 
-      <div class="df-frame" style="padding:6px 8px">
-        <div style="font-size:7.5px;color:#dfbe82;margin-bottom:4px">HABILIDADES ATIVAS DA ARMA ATUAL:</div>
-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;font-size:7.5px">
+      <!-- SKILLS ATIVAS DA ARMA EQUIPADA -->
+      <div class="df-frame" style="padding:6px 7px">
+        <div style="font-size:7px;color:#dfbe82;margin-bottom:5px;display:flex;justify-content:space-between">
+          <span>TECNICAS ATIVAS DA ARMA</span>
+          <span style="color:#9e9384">TECLAS [1] [2] [3]</span>
+        </div>
+        <div class="rpg-skill-preview-row">
           ${activeSkills
             .map(
-              (s) =>
-                `<div style="background:#141111;border:1px solid #3c3228;padding:4px;text-align:center">
-                  <div>${s.icon} <strong style="color:${s.color}">${s.shortName}</strong></div>
-                  <div style="color:#9e9384;font-size:7px">CD ${s.cooldown}s</div>
-                </div>`
+              (s, idx) => `
+                <div class="rpg-skill-preview-card">
+                  ${activeSkillIco(s.id, 24)}
+                  <div style="min-width:0">
+                    <div style="font-size:7px;color:${s.color};font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">[${idx + 1}] ${s.shortName}</div>
+                    <div style="font-size:6.5px;color:#9e9384">CD ${s.cooldown}s</div>
+                  </div>
+                </div>
+              `
             )
             .join('')}
         </div>
-      </div>
-
-      <div class="df-frame stats-ledger">
-        <div class="ledger-row"><span>HP Máximo</span><strong>${el.maxHp + l.bonusHp}</strong></div>
-        <div class="ledger-row"><span>Escudo Inicial</span><strong>${el.startShield + l.bonusShield}</strong></div>
-        <div class="ledger-row"><span>Dano Mágico</span><strong>${Math.round(l.damageMult * 100)}%</strong></div>
-        <div class="ledger-row"><span>Vel. Ataque</span><strong>${Math.round(l.castSpeedMult * 100)}%</strong></div>
-        <div class="ledger-row"><span>Projéteis</span><strong>${1 + l.extraProjectiles}x</strong></div>
-        <div class="ledger-row"><span>Chance Crítica</span><strong>${Math.round(l.critChance * 100)}%</strong></div>
-        <div class="ledger-row"><span>Roubo de Vida</span><strong>${Math.round(l.lifesteal * 100)}%</strong></div>
-        <div class="ledger-row"><span>Carga Supremo</span><strong>${Math.round(l.ultChargeMult * 100)}%</strong></div>
-        <div class="ledger-row"><span>Ouro PvE</span><strong>${l.mobGoldLevel > 0 ? `Nv.${l.mobGoldLevel}` : 'Bloq.'}</strong></div>
-        <div class="ledger-row"><span>Baús PvE</span><strong>${l.chestHunterLevel > 0 ? `Nv.${l.chestHunterLevel}` : 'Só Chefe'}</strong></div>
       </div>
     `;
 
@@ -556,6 +631,11 @@ export class GameUI {
       });
     });
 
+    body.querySelector('[data-jump-coliseum]')?.addEventListener('click', () => {
+      this.audio.playClick();
+      this.toggleDrawer('coliseum');
+    });
+
     body.querySelector('#btn-floor-prev')?.addEventListener('click', () => {
       this.store.setFloor(this.store.data.floor - 1);
       this.engine.startInfiniteFarm();
@@ -567,16 +647,16 @@ export class GameUI {
     });
   }
 
-  // --- GAVETA 2: BUILD (5 SLOTS: ARMA, ARMADURA, ANEL, AMULETO, ALMA!) ---
+  // --- GAVETA 2: BUILD (5 SLOTS: ARMA, ARMADURA, ANEL, AMULETO, ALMA) ---
 
   private renderBuildDrawer(body: HTMLElement): void {
     const eq = this.store.data.equipped;
-    const slots: { slot: EquipSlot; lbl: string; item: OwnedItem | null; defIcon: string }[] = [
-      { slot: 'weapon', lbl: 'ARMA', item: this.store.getItem(eq.weaponUid), defIcon: '🪄' },
-      { slot: 'armor', lbl: 'ARMAD.', item: this.store.getItem(eq.armorUid), defIcon: '🛡️' },
-      { slot: 'ring', lbl: 'ANEL', item: this.store.getItem(eq.ringUid), defIcon: '💍' },
-      { slot: 'amulet', lbl: 'AMUL.', item: this.store.getItem(eq.amuletUid), defIcon: '📿' },
-      { slot: 'soul', lbl: 'ALMA', item: this.store.getItem(eq.soulUid), defIcon: '👻' },
+    const slots: { slot: EquipSlot; lbl: string; item: OwnedItem | null }[] = [
+      { slot: 'weapon', lbl: 'ARMA', item: this.store.getItem(eq.weaponUid) },
+      { slot: 'armor', lbl: 'ARMAD', item: this.store.getItem(eq.armorUid) },
+      { slot: 'ring', lbl: 'ANEL', item: this.store.getItem(eq.ringUid) },
+      { slot: 'amulet', lbl: 'AMUL', item: this.store.getItem(eq.amuletUid) },
+      { slot: 'soul', lbl: 'ALMA', item: this.store.getItem(eq.soulUid) },
     ];
 
     const items = this.store.getItemsBySlot(this.buildSlotFilter);
@@ -602,7 +682,7 @@ export class GameUI {
             const col = s.item ? RARITY_META[s.item.rarity].color : '#4c3f30';
             return `
               <button class="df-frame slot-tile ${this.buildSlotFilter === s.slot ? 'active' : ''}" style="border-color:${col}" data-b-slot="${s.slot}">
-                <span style="font-size:14px">${s.item ? s.item.icon : s.defIcon}</span>
+                ${s.item ? itemIco(s.item, 22) : slotPlaceholderIco(s.slot, 22)}
                 <span style="font-size:6.5px;color:#9e9384">${s.lbl}</span>
                 <span style="font-size:7px;color:${col}">${s.item ? `+${s.item.upgrade}` : '—'}</span>
               </button>
@@ -628,7 +708,10 @@ export class GameUI {
             return `
               <button class="df-frame item-card ${isSel ? 'sel' : ''}" style="border-color:${rar.color}" data-b-item="${it.uid}">
                 ${isEq ? `<span class="eq-tag">EQ</span>` : ''}
-                <div class="item-ico">${it.icon}</div>
+                <div class="item-ico">
+                  ${itemIco(it, 22)}
+                  ${it.upgrade > 0 ? `<span class="rpg-plus-badge">+${it.upgrade}</span>` : ''}
+                </div>
                 <div class="item-info">
                   <div class="item-name">${it.name}</div>
                   <div class="item-sub">${sub}</div>
@@ -718,16 +801,18 @@ export class GameUI {
     return `
       <div class="df-frame inspector" style="border-color:${rar.color}">
         <div class="inspector-top">
-          <span class="df-serif" style="color:${rar.color}">${it.icon} ${it.name} +${it.upgrade}/${MAX_WEAPON_UPGRADE}</span>
+          <span class="df-serif" style="color:${rar.color};display:inline-flex;align-items:center;gap:6px">
+            ${itemIco(it, 20)} ${it.name} +${it.upgrade}/${MAX_WEAPON_UPGRADE}
+          </span>
           <span style="font-size:8px;color:${rar.color}">${rar.label.toUpperCase()}</span>
         </div>
         <div class="inspector-desc">${subLine}${parts.join(' · ')}</div>
         <div class="inspector-btns">
           ${!isEq ? `<button class="df-btn small emerald" id="btn-b-equip">EQUIPAR</button>` : `<button class="df-btn small" disabled>EQUIPADO</button>`}
           <button class="df-btn small gold" id="btn-b-upg" ${it.upgrade >= MAX_WEAPON_UPGRADE || this.store.data.gold < upgCost ? 'disabled' : ''}>
-            FORJAR +1 (${upgCost}🪙)
+            ${uiIco('anvil', 12)} FORJAR +1 (${upgCost} ${uiIco('gold', 10)})
           </button>
-          ${!isEq && it.slot !== 'soul' ? `<button class="df-btn small crimson" id="btn-b-sell">+${sellVal}🪙</button>` : ''}
+          ${!isEq && it.slot !== 'soul' ? `<button class="df-btn small crimson" id="btn-b-sell">+${sellVal} ${uiIco('gold', 10)}</button>` : ''}
         </div>
       </div>
     `;
@@ -748,15 +833,15 @@ export class GameUI {
         const gm = GEM_CATALOG[gem.kind];
         socketsHtml.push(`
           <button class="df-frame gem-socket" style="border-color:${gm.color}" data-unsocket="${i}">
-            <div style="font-size:16px">${gm.icon}</div>
+            <div>${gemIco(gem.kind, gem.tier, 22)}</div>
             <div style="color:${gm.color}">${gm.name} T${gem.tier}</div>
             <div style="font-size:7px;color:#9e9384">${formatGemBonus(gem)}</div>
           </button>
         `);
       } else {
         socketsHtml.push(`
-          <div class="df-frame gem-socket" style="opacity:0.6">
-            <div style="font-size:14px">◇</div>
+          <div class="df-frame gem-socket" style="opacity:0.65">
+            <div>${uiIco('socket_empty', 20)}</div>
             <div style="color:#9e9384">Slot ${i + 1}</div>
           </div>
         `);
@@ -768,14 +853,14 @@ export class GameUI {
         ? `
           <div class="df-frame row-card" style="border-color:#dfbe82">
             <div class="row-left">
-              <span style="font-size:18px">⚗️</span>
+              ${uiIco('fuse', 24)}
               <div>
                 <div class="row-title">Fusão de Gemas Disponível!</div>
                 <div class="row-sub">Combine 3 gemas iguais para evoluir o Tier</div>
               </div>
             </div>
             <button class="df-btn small gold" data-fuse-kind="${fusibles[0].kind}" data-fuse-tier="${fusibles[0].tier}">
-              3x ${GEM_CATALOG[fusibles[0].kind].icon} → T${fusibles[0].tier + 1}
+              3x ${gemIco(fusibles[0].kind, fusibles[0].tier, 13)} &gt; T${fusibles[0].tier + 1}
             </button>
           </div>
         `
@@ -788,7 +873,7 @@ export class GameUI {
         return `
           <button class="df-frame item-card" style="border-color:${gm.color}" data-socket-gem="${g.uid}">
             ${host ? `<span class="eq-tag">${host.uid === weapon.uid ? 'ARMA' : 'OUTRA'}</span>` : ''}
-            <div class="item-ico">${gm.icon}</div>
+            <div class="item-ico">${gemIco(g.kind, g.tier, 22)}</div>
             <div class="item-info">
               <div class="item-name" style="color:${gm.color}">${gm.name} ${GEM_TIER_NAMES[g.tier]}</div>
               <div class="item-sub">${formatGemBonus(g)}</div>
@@ -801,10 +886,10 @@ export class GameUI {
     body.innerHTML = `
       <div class="df-frame row-card">
         <div class="row-left">
-          <span style="font-size:19px">⛏️</span>
+          ${uiIco('pickaxe', 24)}
           <div>
             <div class="row-title">Mina Cristalina (20s)</div>
-            <div class="row-sub">Farme Geodos para 💎 Fragmentos e Gemas</div>
+            <div class="row-sub">Farme Geodos para Fragmentos e Gemas</div>
           </div>
         </div>
         <button class="df-btn small royal" id="btn-start-mine" ${this.engine.mode === 'gem_mine' ? 'disabled' : ''}>
@@ -814,20 +899,22 @@ export class GameUI {
 
       <div class="df-frame row-card">
         <div class="row-left">
-          <span style="font-size:18px">✨</span>
+          ${uiIco('shard', 24)}
           <div>
             <div class="row-title">Lapidar Gema</div>
-            <div class="row-sub">Fragmentos: 💎 ${this.store.data.gemDust} · 3 iguais fundem p/ T2/T3</div>
+            <div class="row-sub">Fragmentos: ${this.store.data.gemDust} · 3 iguais fundem p/ T2/T3</div>
           </div>
         </div>
         <button class="df-btn small gold" id="btn-craft-gem" ${this.store.data.gemDust < GEM_CRAFT_COST ? 'disabled' : ''}>
-          💎 ${GEM_CRAFT_COST}
+          ${uiIco('shard', 12)} ${GEM_CRAFT_COST}
         </button>
       </div>
 
       ${fusionHtml}
 
-      <div style="font-size:8px;color:${rar.color}">Slots em ${weapon.icon} ${weapon.name} (${weapon.socketedGemUids.length}/${weapon.gemSlots})</div>
+      <div style="font-size:8px;color:${rar.color};display:flex;align-items:center;gap:5px">
+        ${itemIco(weapon, 16)} Slots em ${weapon.name} (${weapon.socketedGemUids.length}/${weapon.gemSlots})
+      </div>
       <div class="gem-sockets-row">${socketsHtml.join('')}</div>
       <div class="df-rule"></div>
       <div class="card-grid-2">${gemsGridHtml || '<div class="row-sub">Nenhuma gema ainda.</div>'}</div>
@@ -880,7 +967,7 @@ export class GameUI {
     });
   }
 
-  // --- GAVETA 4: ÁRVORE DE HABILIDADES DINÂMICA ---
+  // --- GAVETA 4: REFERÊNCIA #1 (ÁRVORE DE TALENTOS EM 3 ESPECIALIZAÇÕES + RESET + SETAS METÁLICAS) ---
 
   private renderSkillsDrawer(body: HTMLElement): void {
     const sp = this.store.data.skillPoints;
@@ -893,37 +980,59 @@ export class GameUI {
     const useFreeSp = sp > 0 && selected.id !== 'multishot' && !selMaxed && selUnlocked;
     const canBuy = selUnlocked && !selMaxed && (useFreeSp || gold >= selCost);
 
-    const linesSvg = SKILL_TREE.filter((n) => n.requires)
-      .map((n) => {
-        const parent = getSkillNode(n.requires!.id);
-        const active = this.store.isSkillUnlocked(n.id);
-        const invested = (this.store.data.skills[n.id] ?? 0) > 0;
-        const stroke = invested ? '#e8cfa0' : active ? '#9a8058' : '#3d332a';
-        return `<line x1="${parent.gx}%" y1="${parent.gy}%" x2="${n.gx}%" y2="${n.gy}%" stroke="${stroke}" stroke-width="${invested ? 2.5 : 1.5}" stroke-dasharray="${active ? '' : '4 3'}" />`;
+    const renderTalentButton = (id: SkillId, showLabel = true) => {
+      const n = getSkillNode(id);
+      const lvl = this.store.data.skills[id] ?? 0;
+      const unlocked = this.store.isSkillUnlocked(id);
+      const isSel = id === selected.id;
+      const stateCls = !unlocked ? 'locked' : lvl > 0 ? 'invested' : 'avail';
+      return `
+        <div style="display:flex;flex-direction:column;align-items:center">
+          <button class="talent-node ${stateCls} ${isSel ? 'selected' : ''}" data-pick-skill="${id}" title="${n.name}">
+            ${talentIco(id, 34)}
+            <span class="talent-rank-badge">${lvl}/${n.maxLevel}</span>
+          </button>
+          ${showLabel ? `<span class="talent-node-lbl">${n.shortName}</span>` : ''}
+        </div>
+      `;
+    };
+
+    const branches: {
+      key: 'destruction' | 'arcane' | 'bastion';
+      title: string;
+      colCls: string;
+      nodes: [SkillId, SkillId, SkillId];
+    }[] = [
+      { key: 'destruction', title: 'Fúria', colCls: 'col-destruction', nodes: ['power', 'crit_mastery', 'multishot'] },
+      { key: 'arcane', title: 'Arcano', colCls: 'col-arcane', nodes: ['attack_speed', 'ult_fury', 'arcane_surge'] },
+      { key: 'bastion', title: 'Bastião', colCls: 'col-bastion', nodes: ['vitality', 'gold_harvest', 'chest_hunter'] },
+    ];
+
+    const columnsHtml = branches
+      .map((b) => {
+        const spent = this.store.getBranchPointsSpent(b.key);
+        const arrow1Lit = this.store.isSkillUnlocked(b.nodes[1]);
+        const arrow2Lit = this.store.isSkillUnlocked(b.nodes[2]);
+        return `
+          <div class="talent-col ${b.colCls}">
+            <div class="talent-col-head">
+              <div>
+                <div class="talent-col-title">${b.title}</div>
+                <div class="talent-col-pts">${spent} pts</div>
+              </div>
+              <button class="talent-reset-btn" data-reset-branch="${b.key}" ${spent === 0 ? 'disabled' : ''}>Reset</button>
+            </div>
+            <div class="talent-col-body">
+              ${renderTalentButton(b.nodes[0])}
+              <div class="talent-arrow ${arrow1Lit ? 'lit' : ''}"></div>
+              ${renderTalentButton(b.nodes[1])}
+              <div class="talent-arrow ${arrow2Lit ? 'lit' : ''}"></div>
+              ${renderTalentButton(b.nodes[2])}
+            </div>
+          </div>
+        `;
       })
       .join('');
-
-    const nodesHtml = SKILL_TREE.map((n) => {
-      const lvl = this.store.data.skills[n.id] ?? 0;
-      const unlocked = this.store.isSkillUnlocked(n.id);
-      const isSel = n.id === selected.id;
-      const cls = [
-        'skill-node-btn',
-        unlocked ? 'unlocked' : 'locked',
-        lvl > 0 ? 'invested' : '',
-        isSel ? 'selected' : '',
-      ].join(' ');
-      return `
-        <button
-          class="${cls}"
-          style="left:${n.gx}%;top:${n.gy}%;border-color:${lvl > 0 ? n.color : unlocked ? '#c8ab78' : '#4c3f30'}"
-          data-pick-skill="${n.id}"
-        >
-          <span class="skill-node-ico">${n.icon}</span>
-          <span class="skill-node-lvl">${lvl}/${n.maxLevel}</span>
-        </button>
-      `;
-    }).join('');
 
     const reqText =
       !selUnlocked && selected.requires
@@ -931,25 +1040,31 @@ export class GameUI {
         : selected.descPerLevel;
 
     body.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;font-size:8px">
-        <span style="color:#72db8e">⭐ Pontos (do Coliseu): <strong>${sp}</strong></span>
-        <span style="color:#9e9384">Ouro e Baús PvE vêm da Árvore!</span>
+      <div class="df-frame talent-apex-bar">
+        <div class="talent-apex-left">
+          ${renderTalentButton('root_awaken', false)}
+          <div>
+            <div class="df-serif" style="font-size:9px;color:#f0cf85;font-weight:700">Despertar Rúnico (Raiz)</div>
+            <div style="font-size:7px;color:#9e9384">Ouro e Baús PvE desbloqueiam no ramo Bastião</div>
+          </div>
+        </div>
+        <div style="text-align:right">
+          <div style="font-size:8px;color:#72db8e;display:inline-flex;align-items:center;gap:3px">
+            ${uiIco('sp', 12)} <strong>${sp} pts</strong>
+          </div>
+          <div style="font-size:6.5px;color:#9e9384">via Coliseu</div>
+        </div>
       </div>
 
-      <div class="branch-labels">
-        <span style="color:#df4b4b">DESTRUIÇÃO</span>
-        <span style="color:#4990e2">ARCANO</span>
-        <span style="color:#56c473">BASTIÃO / FARM</span>
-      </div>
-
-      <div class="df-frame skill-graph-wrap">
-        <svg class="skill-svg">${linesSvg}</svg>
-        ${nodesHtml}
+      <div class="talent-columns-3">
+        ${columnsHtml}
       </div>
 
       <div class="df-frame inspector" style="border-color:${selected.color}">
         <div class="inspector-top">
-          <span class="df-serif" style="color:${selected.color}">${selected.icon} ${selected.name}</span>
+          <span class="df-serif" style="color:${selected.color};display:inline-flex;align-items:center;gap:6px">
+            ${talentIco(selected.id, 20)} ${selected.name}
+          </span>
           <span style="color:#e8cfa0">Nv. ${selLvl} / ${selected.maxLevel}</span>
         </div>
         <div class="inspector-desc">${reqText}</div>
@@ -958,10 +1073,10 @@ export class GameUI {
             selMaxed
               ? 'DOMÍNIO MÁXIMO'
               : !selUnlocked
-              ? 'BLOQUEADO'
+              ? `${uiIco('lock', 12)} BLOQUEADO`
               : useFreeSp
-              ? '⭐ EVOLUIR COM PONTO (+1)'
-              : `EVOLUIR (${selCost}🪙)`
+              ? `${uiIco('sp', 12)} EVOLUIR COM PONTO (+1)`
+              : `EVOLUIR (${selCost} ${uiIco('gold', 11)})`
           }
         </button>
       </div>
@@ -972,6 +1087,18 @@ export class GameUI {
         this.selectedSkillId = b.dataset.pickSkill as SkillId;
         this.audio.playClick();
         this.renderDrawer();
+      });
+    });
+
+    body.querySelectorAll<HTMLButtonElement>('[data-reset-branch]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const br = b.dataset.resetBranch as 'destruction' | 'arcane' | 'bastion';
+        const res = this.store.resetSkillBranch(br);
+        if (res.ok) {
+          this.engine.syncLiveBuild();
+          this.audio.playClick();
+        }
+        this.showToast(res.msg);
       });
     });
 
@@ -994,14 +1121,14 @@ export class GameUI {
       (c) => `
         <div class="df-frame row-card" style="border-color:${c.color}">
           <div class="row-left">
-            <span style="font-size:20px">${c.icon}</span>
+            ${chestIco(c.id, 28)}
             <div>
               <div class="row-title" style="color:${c.color}">${c.name}</div>
               <div class="row-sub">${c.oddsText}</div>
             </div>
           </div>
           <button class="df-btn small gold" data-open-chest="${c.id}" data-cost="${c.cost}" ${gold < c.cost ? 'disabled' : ''}>
-            🪙 ${c.cost}
+            ${uiIco('gold', 11)} ${c.cost}
           </button>
         </div>
       `
@@ -1015,14 +1142,14 @@ export class GameUI {
         return `
           <div class="df-frame row-card" style="border-color:${rar.color}">
             <div class="row-left">
-              <span style="font-size:19px">${tpl.icon}</span>
+              ${itemIco({ templateId: tpl.id, slot: tpl.slot, element: tpl.element, archetype: tpl.archetype }, 26)}
               <div>
                 <div class="row-title" style="color:${rar.color}">${tpl.name}</div>
                 <div class="row-sub">${rar.label}${el ? ` · ${el.name}` : ''} · ${rar.gemSlots} slot(s) gema</div>
               </div>
             </div>
             <button class="df-btn small royal" data-buy-offer="${off.id}" ${off.purchased || gold < off.price ? 'disabled' : ''}>
-              ${off.purchased ? 'PAGO' : `🪙 ${off.price}`}
+              ${off.purchased ? 'PAGO' : `${uiIco('gold', 11)} ${off.price}`}
             </button>
           </div>
         `;
@@ -1031,8 +1158,8 @@ export class GameUI {
 
     body.innerHTML = `
       <div class="subtabs">
-        <button class="df-btn small ${this.shopSubTab === 'chests' ? 'gold' : ''}" id="tab-chests">🎁 BAÚS</button>
-        <button class="df-btn small ${this.shopSubTab === 'weapons' ? 'gold' : ''}" id="tab-weapons">🪄 ARMAS</button>
+        <button class="df-btn small ${this.shopSubTab === 'chests' ? 'gold' : ''}" id="tab-chests">${chestIco('lendario', 14)} BAÚS</button>
+        <button class="df-btn small ${this.shopSubTab === 'weapons' ? 'gold' : ''}" id="tab-weapons">${uiIco('tab_build', 14)} ARMAS</button>
       </div>
       ${
         this.shopSubTab === 'chests'
@@ -1040,7 +1167,7 @@ export class GameUI {
           : `
             <div style="display:flex;justify-content:space-between;align-items:center">
               <span style="font-size:8px;color:#9e9384">Estoque do Mercador</span>
-              <button class="df-btn small" id="btn-refresh-shop" ${gold < 40 ? 'disabled' : ''}>↻ Reabastecer (40🪙)</button>
+              <button class="df-btn small" id="btn-refresh-shop" ${gold < 40 ? 'disabled' : ''}>Reabastecer (40 ${uiIco('gold', 10)})</button>
             </div>
             <div class="list-stack">${offersHtml}</div>
           `
@@ -1089,7 +1216,7 @@ export class GameUI {
     });
   }
 
-  // --- GAVETA 6: TORNEIO DO COLISEU (5 RODADAS + BOSS + XP + ALMA LENDÁRIA!) ---
+  // --- GAVETA 6: TORNEIO DO COLISEU (5 RODADAS + BOSS + XP + ALMA LENDÁRIA) ---
 
   private renderColiseumDrawer(body: HTMLElement): void {
     const t = this.store.data.tournament;
@@ -1115,9 +1242,11 @@ export class GameUI {
         const isBoss = rNum === COLISEUM_ROUNDS;
         return `
           <div class="df-frame bracket-node ${done ? 'done' : ''} ${current ? 'current' : ''} ${isBoss ? 'boss-round' : ''}">
-            <div style="font-size:8px;color:${isBoss ? '#dfbe82' : '#cfc6b8'}">${isBoss ? '👑 BOSS' : `R${rNum}`}</div>
-            <div class="swatch" style="background:linear-gradient(135deg,${e.palette.light},${e.palette.mid})"></div>
-            <div style="font-size:6.5px;color:${done ? '#56c473' : e.palette.light}">${done ? '✓' : e.shortName}</div>
+            <div style="font-size:7.5px;color:${isBoss ? '#dfbe82' : '#cfc6b8'};display:inline-flex;align-items:center;gap:2px">
+              ${isBoss ? uiIco('boss_skull', 11) : ''} ${isBoss ? 'BOSS' : `R${rNum}`}
+            </div>
+            <div>${elemIco(elId, 18)}</div>
+            <div style="font-size:6.5px;color:${done ? '#56c473' : e.palette.light}">${done ? 'OK' : e.shortName}</div>
           </div>
         `;
       })
@@ -1126,7 +1255,7 @@ export class GameUI {
     body.innerHTML = `
       <div class="df-frame row-card" style="border-color:#c8ab78">
         <div class="row-left">
-          <span style="font-size:22px">🏛️</span>
+          ${uiIco('tab_coliseum', 26)}
           <div>
             <div class="row-title">Torneio do Coliseu · Dificuldade ${roman}</div>
             <div class="row-sub">Fonte exclusiva de <strong>XP</strong> e <strong>Almas Lendárias</strong>!</div>
@@ -1139,23 +1268,23 @@ export class GameUI {
 
       <div class="df-frame inspector" style="border-color:${opp.isBoss ? '#df4b4b' : '#c8ab78'}">
         <div class="inspector-top">
-          <span class="df-serif" style="color:${opp.isBoss ? '#df4b4b' : '#e8cfa0'}">
-            ${opp.isBoss ? '👑 ' : '⚔️ '}${opp.name} (${oppEl.name})
+          <span class="df-serif" style="color:${opp.isBoss ? '#df4b4b' : '#e8cfa0'};display:inline-flex;align-items:center;gap:5px">
+            ${opp.isBoss ? uiIco('boss_skull', 14) : uiIco('tab_build', 14)} ${opp.name} (${oppEl.name})
           </span>
           <span style="font-size:8px;color:#9e9384">Rodada ${t.currentRound}/${COLISEUM_ROUNDS}</span>
         </div>
         <div class="inspector-desc">
           Escala com sua Build (<strong style="color:${pEl.palette.light}">${pLoadout.weaponName} +${pLoadout.weaponUpgrade}</strong>).<br/>
-          Prêmio da Rodada: <strong style="color:#56c473">+${estXp} XP</strong> · <strong style="color:#dfbe82">🪙 +${estGold}</strong><br/>
-          <span style="color:#dfbe82">🎁 Ao derrotar o Boss Final (R5): <strong>👻 ALMA LENDÁRIA TIER ${roman}</strong> + Reseta na Dificuldade ${t.difficulty + 1}!</span>
+          Prêmio da Rodada: <strong style="color:#56c473">${uiIco('xp', 10)} +${estXp} XP</strong> · <strong style="color:#dfbe82">${uiIco('gold', 10)} +${estGold}</strong><br/>
+          <span style="color:#dfbe82">${itemIco({ slot: 'soul', soulTier: t.difficulty }, 12)} Ao vencer o Boss Final (R5): <strong>ALMA LENDÁRIA TIER ${roman}</strong> + Reseta na Dificuldade ${t.difficulty + 1}!</span>
         </div>
         <div class="inspector-btns">
           <button class="df-btn ${opp.isBoss ? 'crimson' : 'gold'}" id="btn-col-fight" ${this.engine.mode === 'coliseum' ? 'disabled' : ''}>
-            ${opp.isBoss ? '👑 DESAFIAR BOSS FINAL' : `⚔️ LUTAR RODADA ${t.currentRound}/5`}
+            ${opp.isBoss ? `${uiIco('boss_skull', 13)} DESAFIAR BOSS FINAL` : `${uiIco('tab_build', 13)} LUTAR RODADA ${t.currentRound}/5`}
           </button>
           ${
             t.currentRound > 1
-              ? `<button class="df-btn small" id="btn-col-reset" style="flex:0 0 auto">↻</button>`
+              ? `<button class="df-btn small" id="btn-col-reset" style="flex:0 0 auto">Reset</button>`
               : ''
           }
         </div>
@@ -1188,7 +1317,7 @@ export class GameUI {
       <div class="df-frame modal-card" style="border-color:${rar.color}">
         <h2 class="modal-title" style="color:${rar.color}">${title}</h2>
         <div class="df-rule"></div>
-        <div style="font-size:30px">${item.icon}</div>
+        <div style="padding:4px">${itemIco(item, 44)}</div>
         <div class="df-serif" style="font-size:12px;font-weight:700;color:${rar.color}">${item.name}</div>
         <div style="font-size:8px;color:#cfc6b8">${rar.label.toUpperCase()}${elTxt}<br/>${item.description}</div>
         <div style="display:flex;gap:6px;width:100%;margin-top:4px">
@@ -1222,11 +1351,13 @@ export class GameUI {
       const soulBlock = soul
         ? `
           <div class="df-frame" style="width:100%;padding:9px;border-color:#dfbe82;background:#1c1714">
-            <div style="font-size:8px;color:#dfbe82">👑 RECOMPENSA DO BOSS FINAL</div>
-            <div style="font-size:26px;margin:4px 0">${soul.icon}</div>
+            <div style="font-size:8px;color:#dfbe82;display:inline-flex;align-items:center;gap:4px">
+              ${uiIco('tab_coliseum', 12)} RECOMPENSA DO BOSS FINAL
+            </div>
+            <div style="margin:6px 0">${itemIco(soul, 44)}</div>
             <div class="df-serif" style="font-size:11px;color:#e8cfa0;font-weight:700">${soul.name}</div>
             <div style="font-size:7.5px;color:#cfc6b8;margin-top:2px">${soul.description}</div>
-            <button class="df-btn small emerald" id="col-equip-soul" style="margin-top:6px;width:100%">✓ EQUIPAR ALMA AGORA</button>
+            <button class="df-btn small emerald" id="col-equip-soul" style="margin-top:6px;width:100%">EQUIPAR ALMA AGORA</button>
           </div>
         `
         : '';
@@ -1237,19 +1368,19 @@ export class GameUI {
             ${soul ? 'TORNEIO CONCLUÍDO!' : 'RODADA VENCIDA!'}
           </h2>
           <div class="df-rule"></div>
-          <div style="font-size:9px;color:#cfc6b8;line-height:1.55">
-            <strong style="color:#56c473">❖ +${rew.xpEarned} XP</strong> ·
-            <strong style="color:#dfbe82">🪙 +${rew.goldEarned}</strong> ·
-            <strong style="color:#7cc5f5">💎 +${rew.gemDustEarned}</strong>
-            ${rew.leveledUp ? `<br/><strong style="color:#e8cfa0">⭐ SUBIU PARA NÍVEL ${rew.newLevel}! (+1 Ponto de Skill)</strong>` : ''}
+          <div style="font-size:9px;color:#cfc6b8;line-height:1.6">
+            <strong style="color:#56c473">${uiIco('xp', 11)} +${rew.xpEarned} XP</strong> ·
+            <strong style="color:#dfbe82">${uiIco('gold', 11)} +${rew.goldEarned}</strong> ·
+            <strong style="color:#7cc5f5">${uiIco('shard', 11)} +${rew.gemDustEarned}</strong>
+            ${rew.leveledUp ? `<br/><strong style="color:#e8cfa0">${uiIco('sp', 11)} SUBIU PARA NÍVEL ${rew.newLevel}! (+1 Ponto)</strong>` : ''}
             ${soul ? `<br/><span style="color:#dfbe82">Torneio reiniciado na Dificuldade ${rew.nextDifficulty}!</span>` : ''}
           </div>
           ${soulBlock}
           <div style="display:flex;gap:6px;width:100%;margin-top:4px">
             <button class="df-btn gold" style="flex:1" id="col-next">
-              ${soul ? `▶ COLISEU D${rew.nextDifficulty}` : `▶ RODADA ${this.store.data.tournament.currentRound}/5`}
+              ${soul ? `COLISEU D${rew.nextDifficulty}` : `RODADA ${this.store.data.tournament.currentRound}/5`}
             </button>
-            <button class="df-btn royal" style="flex:1" id="col-farm">↩ FARM PVE</button>
+            <button class="df-btn royal" style="flex:1" id="col-farm">${uiIco('return', 11)} FARM PVE</button>
           </div>
         </div>
       `;
@@ -1260,7 +1391,7 @@ export class GameUI {
           this.engine.syncLiveBuild();
           this.audio.playHeal();
           const btn = ev.currentTarget as HTMLButtonElement;
-          btn.textContent = '✓ ALMA EQUIPADA!';
+          btn.textContent = 'ALMA EQUIPADA!';
           btn.disabled = true;
         });
       }
@@ -1280,8 +1411,8 @@ export class GameUI {
             Use as 3 habilidades da arma no momento certo, troque o elemento para counter ou reforce sua Build!
           </div>
           <div style="display:flex;gap:6px;width:100%;margin-top:4px">
-            <button class="df-btn gold" style="flex:1" id="col-retry">↻ TENTAR DE NOVO</button>
-            <button class="df-btn royal" style="flex:1" id="col-farm">↩ FARM PVE</button>
+            <button class="df-btn gold" style="flex:1" id="col-retry">TENTAR DE NOVO</button>
+            <button class="df-btn royal" style="flex:1" id="col-farm">${uiIco('return', 11)} FARM PVE</button>
           </div>
         </div>
       `;

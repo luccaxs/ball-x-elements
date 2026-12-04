@@ -347,6 +347,44 @@ export class ProgressStore {
     return { ok: true, msg: `${node.name} Nv.${cur + 1}!` };
   }
 
+  public getBranchPointsSpent(branch: 'destruction' | 'arcane' | 'bastion'): number {
+    const map: Record<'destruction' | 'arcane' | 'bastion', SkillId[]> = {
+      destruction: ['power', 'crit_mastery', 'multishot'],
+      arcane: ['attack_speed', 'ult_fury', 'arcane_surge'],
+      bastion: ['vitality', 'gold_harvest', 'chest_hunter'],
+    };
+    return map[branch].reduce((acc, id) => acc + (this.data.skills[id] ?? 0), 0);
+  }
+
+  public resetSkillBranch(branch: 'destruction' | 'arcane' | 'bastion'): { ok: boolean; refundedPts: number; msg: string } {
+    const map: Record<'destruction' | 'arcane' | 'bastion', SkillId[]> = {
+      destruction: ['power', 'crit_mastery', 'multishot'],
+      arcane: ['attack_speed', 'ult_fury', 'arcane_surge'],
+      bastion: ['vitality', 'gold_harvest', 'chest_hunter'],
+    };
+    let refundedPts = 0;
+    let refundedGold = 0;
+    for (const id of map[branch]) {
+      const lvl = this.data.skills[id] ?? 0;
+      if (lvl <= 0) continue;
+      if (id === 'multishot') {
+        const node = getSkillNode(id);
+        for (let i = 0; i < lvl; i++) refundedGold += getSkillCost(node, i);
+      } else {
+        refundedPts += lvl;
+      }
+      this.data.skills[id] = 0;
+    }
+    if (refundedPts === 0 && refundedGold === 0) {
+      return { ok: false, refundedPts: 0, msg: 'Nenhum ponto investido neste ramo.' };
+    }
+    this.data.skillPoints += refundedPts;
+    this.data.gold += refundedGold;
+    this.emit();
+    const extras = refundedGold > 0 ? ` e +${refundedGold} Ouro` : '';
+    return { ok: true, refundedPts, msg: `Ramo resetado: +${refundedPts} Ponto(s)${extras}!` };
+  }
+
   // === LOJA & BAÚS ===
 
   public buyShopOffer(offerId: string): { ok: boolean; item?: OwnedItem; msg: string } {

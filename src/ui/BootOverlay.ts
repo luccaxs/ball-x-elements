@@ -1,4 +1,5 @@
 import { PixelAudio } from '../audio/PixelAudio';
+import { uiIco } from '../render/PixelIcons';
 
 const ASSET_URLS = [
   './assets/axio-logo.png',
@@ -11,7 +12,7 @@ const SOULS_TIPS = [
   '« A arma equipada desperta o elemento e os poderes da esfera »',
   '« Reforce armas até +12 para liberar Aura, Crítico e Multidisparo »',
   '« Na Mina Cristalina, geodos concedem Gemas para os slots da arma »',
-  '« No Coliseu 1x1, a vantagem elemental pode virar qualquer duelo »',
+  '« No Torneio do Coliseu, vença 5 rodadas para ganhar XP e Almas Lendárias »',
 ];
 
 function preloadImage(url: string): Promise<void> {
@@ -77,7 +78,7 @@ export function mountBootSequence(
           </div>
 
           <button class="df-btn gold boot-enter-btn hidden" id="boot-enter-btn">
-            ⚔️ TOQUE PARA DESPERTAR
+            ${uiIco('tab_build', 16)} TOQUE PARA DESPERTAR
           </button>
 
           <div class="boot-footer">
