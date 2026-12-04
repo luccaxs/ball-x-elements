@@ -1122,3 +1122,148 @@ body {
   height: 14px;
   border-radius: 3px;
 }
+
+
+/* === BARRA DE 3 HABILIDADES ATIVAS DA ARMA + AUTO CAST === */
+.skill-hotbar {
+  background: linear-gradient(180deg, #191514 0%, #120f10 100%);
+  border-top: 1px solid var(--df-bronze-dim);
+  padding: 5px 7px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr) 54px;
+  gap: 5px;
+  z-index: 6;
+}
+
+.active-skill-btn {
+  position: relative;
+  height: 38px;
+  background: linear-gradient(180deg, #292320 0%, #1a1615 100%);
+  border: 1px solid var(--df-bronze);
+  color: var(--df-text);
+  font-family: 'Silkscreen', monospace;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 5px;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(232, 207, 160, 0.14), 0 2px 0 #090808;
+}
+
+.active-skill-btn.ready {
+  border-color: var(--df-gold);
+}
+
+.active-skill-btn.on-cd {
+  border-color: #3a3128;
+  opacity: 0.72;
+  cursor: default;
+}
+
+.active-skill-btn:active:not(.on-cd) {
+  transform: translateY(1px);
+}
+
+.skill-cd-mask {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(10, 9, 9, 0.76);
+  pointer-events: none;
+  transition: height 0.09s linear;
+}
+
+.skill-btn-ico {
+  font-size: 14px;
+  line-height: 1;
+  position: relative;
+  z-index: 2;
+}
+
+.skill-btn-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  position: relative;
+  z-index: 2;
+  min-width: 0;
+}
+
+.skill-btn-name {
+  font-size: 7.5px;
+  font-weight: 700;
+  color: var(--df-gold-hi);
+  white-space: nowrap;
+}
+
+.skill-btn-cd {
+  font-size: 7px;
+  color: var(--df-muted);
+}
+
+.auto-cast-btn {
+  height: 38px;
+  font-family: 'Cinzel', serif;
+  font-size: 8px;
+  font-weight: 700;
+  background: #1c1817;
+  border: 1px solid #4c3f30;
+  color: var(--df-muted);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.auto-cast-btn.on {
+  background: linear-gradient(180deg, #224d31 0%, #14301d 100%);
+  border-color: #56c473;
+  color: #dcffe6;
+  box-shadow: 0 0 10px rgba(86, 196, 115, 0.35);
+}
+
+/* === 5 SLOTS DE EQUIPAMENTO (INCLUINDO ALMA LENDÁRIA) === */
+.slots-5 {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+/* === CHAVE DO TORNEIO DO COLISEU (5 RODADAS) === */
+.bracket-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.bracket-node {
+  padding: 6px 2px;
+  text-align: center;
+  font-size: 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  opacity: 0.55;
+}
+
+.bracket-node.done {
+  opacity: 0.9;
+  border-color: #56c473;
+}
+
+.bracket-node.current {
+  opacity: 1;
+  background: #332a23;
+  border-color: var(--df-gold-hi);
+  box-shadow: 0 0 10px rgba(232, 207, 160, 0.3);
+}
+
+.bracket-node.boss-round {
+  border-color: #c75454;
+}

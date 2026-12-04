@@ -50,8 +50,8 @@ export class ArenaRenderer {
     for (const mob of engine.mobs) {
       this.drawMob(ctx, mob);
     }
-    this.drawCaster(ctx, engine.p1);
-    if (engine.p2) this.drawCaster(ctx, engine.p2);
+    this.drawCaster(ctx, engine.p1, false);
+    if (engine.p2) this.drawCaster(ctx, engine.p2, engine.coliseumIsBoss);
 
     this.drawProjectiles(ctx, engine.projectiles);
     this.drawBeams(ctx, engine);
@@ -330,12 +330,16 @@ export class ArenaRenderer {
     ctx.restore();
   }
 
-  private drawCaster(ctx: CanvasRenderingContext2D, ball: CasterBall): void {
+  private drawCaster(ctx: CanvasRenderingContext2D, ball: CasterBall, isColiseumBoss = false): void {
     if (!ball.alive) return;
 
     const ix = Math.round(ball.x);
     const iy = Math.round(ball.y);
     const pal = ball.element.palette;
+
+    if (isColiseumBoss) {
+      drawPixelCircleOutline(ctx, ix, iy, ball.radius + 6, '#df4b4b', true, -this.animTime * 9);
+    }
 
     ctx.save();
     ctx.globalAlpha = 0.48;
@@ -371,10 +375,10 @@ export class ArenaRenderer {
     drawShadedOrb(ctx, ix, iy, ball.radius, pal, ball.scaleX, ball.scaleY, ball.hitFlash > 0);
     if (ball.hitFlash <= 0) drawElementEmblem(ctx, ix, iy, ball.elementId, pal);
 
-    // Coroa sutil se arma for +12!
-    if (ball.loadout.weaponUpgrade >= 12) {
-      px(ctx, ix - 4, iy - ball.radius - 3, 9, 2, '#fee761');
-      px(ctx, ix - 1, iy - ball.radius - 5, 3, 2, '#ffffff');
+    // Coroa sutil se arma for +12 ou Boss Final do Coliseu!
+    if (ball.loadout.weaponUpgrade >= 12 || isColiseumBoss) {
+      px(ctx, ix - 5, iy - ball.radius - 4, 11, 2, isColiseumBoss ? '#df4b4b' : '#fee761');
+      px(ctx, ix - 2, iy - ball.radius - 6, 5, 2, '#dfbe82');
     }
 
     if (ball.shield > 0) {

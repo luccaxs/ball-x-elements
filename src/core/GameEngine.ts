@@ -1,6 +1,6 @@
 import {
+  ActiveSkillDef,
   BeamFX,
-  CombatLoadout,
   ElementId,
   FloatingNumber,
   GroundHazard,
@@ -17,6 +17,7 @@ import { ELEMENT_LIST, getElement } from './ElementData';
 import { evaluateCounter } from './ElementMatrix';
 import { SpellProjectile } from './SpellSystem';
 import { ProgressStore } from './ProgressStore';
+import { getWeaponActiveSkills } from './WeaponSkills';
 import { PixelAudio } from '../audio/PixelAudio';
 
 export const ARENA_W = 256;
@@ -37,21 +38,15 @@ interface DelayedAction {
 }
 
 export interface EngineCallbacks {
-  onColiseumFinish?: (winner: Side, ranked: boolean) => void;
+  onColiseumFinish?: (winner: Side) => void;
   onGemMineFinish?: (dustEarned: number, gemsDropped: number) => void;
   onLootNotify?: (text: string) => void;
 }
 
-/**
- * Motor Unificado em Tempo Real:
- * - 'farm': Farm PvE infinito rodando desde a abertura contra ondas de mobs e chefes
- * - 'gem_mine': Corrida de 20s na Mina de Gemas contra geodos cristalinos
- * - 'coliseum': Duelo 1x1 intenso na arena do Coliseu
- */
 export class GameEngine {
   public mode: LiveMode = 'farm';
   public p1!: CasterBall;
-  public p2: CasterBall | null = null; // Ativo apenas no Coliseu 1x1
+  public p2: CasterBall | null = null;
   public mobs: MobEntity[] = [];
 
   public projectiles: SpellProjectile[] = [];
@@ -62,7 +57,10 @@ export class GameEngine {
   public beams: BeamFX[] = [];
   public floatingNumbers: FloatingNumber[] = [];
 
-  public waveInFloor = 1; // 1..3 mobs, 4 = Chefe do Andar!
+  // 3 Habilidades Ativas com Cooldown (determinadas pela Arma atual)
+  public skillCooldowns: [number, number, number] = [0, 0, 0];
+
+  public waveInFloor = 1; // 1..3 mobs, 4 = Chefe do Andar
   public waveTransitionTimer = 0;
   public respawnTimer = 0;
 
@@ -72,8 +70,9 @@ export class GameEngine {
   public gemMineDustEarned = 0;
   public gemMineGemsDropped = 0;
 
-  // Coliseu 1x1
-  public coliseumRanked = true;
+  // Torneio do Coliseu
+  public coliseumOpponentName = '';
+  public coliseumIsBoss = false;
   public coliseumWinner: Side | null = null;
   public coliseumElapsed = 0;
 
@@ -83,7 +82,7 @@ export class GameEngine {
   public koSlowMoTimer = 0;
 
   public bannerText = '';
-  public bannerColor = '#ffcd75';
+  public bannerColor = '#dfbe82';
   public bannerTimer = 0;
 
   private delayedActions: DelayedAction[] = [];
@@ -96,16 +95,403 @@ export class GameEngine {
     this.startInfiniteFarm();
   }
 
+  public getActiveSkills(): [ActiveSkillDef, ActiveSkillDef, ActiveSkillDef] {
+    const l = this.p1 ? this.p1.loadout : this.store.computePlayerLoadout();
+    return getWeaponActiveSkills(l.elementId, l.archetype);
+  }
+
   public syncLiveBuild(): void {
     if (!this.p1) return;
     const loadout = this.store.computePlayerLoadout();
-    const prevEl = this.p1.elementId;
+    const changedKit =
+      this.p1.elementId !== loadout.elementId ||
+      this.p1.loadout.archetype !== loadout.archetype;
+
     this.p1.applyLiveLoadout(loadout);
+    if (changedKit) {
+      // Ao trocar de arma/kit, reseta levemente para já testar as novas 3 habilidades
+      this.skillCooldowns = [0, 0, 0];
+    }
+
     const pal = this.p1.element.palette;
     this.spawnShockwave(this.p1.x, this.p1.y, 34, pal.light, '#ffffff');
     this.spawnBurst(this.p1.x, this.p1.y, pal.highlight, pal.light, 12);
-    if (prevEl !== loadout.elementId) {
+    if (changedKit) {
       this.spawnFloat(this.p1.x, this.p1.y - 20, this.p1.element.shortName + '!', pal.light, true);
+    }
+  }
+
+  // === DISPARO DAS 3 HABILIDADES ATIVAS DA ARMA ===
+
+  public triggerActiveSkill(slot: 0 | 1 | 2): boolean {
+    if (!this.p1 || !this.p1.alive || this.respawnTimer > 0) return false;
+    if (this.mode === 'coliseum' && this.coliseumWinner) return false;
+    if (this.skillCooldowns[slot] > 0) return false;
+
+    const skills = this.getActiveSkills();
+    const def = skills[slot];
+
+    // Precisa de alvo para skills ofensivas (1 e 3)
+    const targetPos = this.getPrimaryTargetPoint();
+    if (!targetPos && def.kind !== 'utility') return false;
+
+    this.skillCooldowns[slot] = def.cooldown;
+    this.audio.unlock();
+    this.p1.castFlash = 0.24;
+
+    const p1 = this.p1;
+    const pal = p1.element.palette;
+    const tx = targetPos ? targetPos.x : ARENA_W * 0.5;
+    const ty = targetPos ? targetPos.y : 80;
+    const angle = Math.atan2(ty - p1.y, tx - p1.x);
+    const sx = p1.x + Math.cos(angle) * (p1.radius + 6);
+    const sy = p1.y + Math.sin(angle) * (p1.radius + 6);
+
+    this.spawnFloat(p1.x, p1.y - 20, def.shortName.toUpperCase() + '!', def.color);
+    this.spawnShockwave(p1.x, p1.y, 26, def.color, '#ffffff');
+
+    if (slot === 0) {
+      this.executeSkill1Offensive(p1, angle, sx, sy, tx, ty, targetPos?.mob, targetPos?.caster);
+    } else if (slot === 1) {
+      this.executeSkill2Utility(p1, def.color);
+    } else {
+      this.executeSkill3Signature(p1, angle, sx, sy, tx, ty, targetPos?.mob, targetPos?.caster);
+    }
+
+    return true;
+  }
+
+  private getPrimaryTargetPoint(): {
+    x: number;
+    y: number;
+    mob?: MobEntity;
+    caster?: CasterBall;
+  } | null {
+    if (this.mode === 'coliseum' && this.p2 && this.p2.alive) {
+      return { x: this.p2.x, y: this.p2.y, caster: this.p2 };
+    }
+    const m = this.findNearestMob(this.p1.x, this.p1.y);
+    if (m) return { x: m.x, y: m.y, mob: m };
+    return null;
+  }
+
+  private executeSkill1Offensive(
+    p1: CasterBall,
+    angle: number,
+    sx: number,
+    sy: number,
+    tx: number,
+    ty: number,
+    mob?: MobEntity,
+    caster?: CasterBall
+  ): void {
+    const el = p1.elementId;
+    // Balanceado: ~1.12x do dano primário (complementa sem eclipsar ataques principais)
+    const dmg = Math.max(6, Math.round(p1.scaledPrimaryDamage * 1.12));
+    this.audio.playCast(el);
+
+    if (el === 'fogo') {
+      [-0.12, 0.12].forEach((off) =>
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: 'p1',
+            element: 'fogo',
+            style: 'fireball',
+            x: sx,
+            y: sy,
+            vx: Math.cos(angle + off) * 235,
+            vy: Math.sin(angle + off) * 235,
+            radius: 7,
+            damage: Math.round(dmg * 0.65),
+            life: 2.0,
+          })
+        )
+      );
+    } else if (el === 'agua') {
+      this.projectiles.push(
+        new SpellProjectile({
+          owner: 'p1',
+          element: 'agua',
+          style: 'water_wave',
+          x: sx,
+          y: sy,
+          vx: Math.cos(angle) * 220,
+          vy: Math.sin(angle) * 220,
+          radius: 10,
+          damage: dmg,
+          life: 2.2,
+          knockback: 145,
+        })
+      );
+    } else if (el === 'terra') {
+      p1.addShield(Math.round(14 + p1.maxHp * 0.04));
+      this.spawnShockwave(p1.x, p1.y, 64, '#e4a672', '#ffffff');
+      this.applyAreaDamageAround(p1.x, p1.y, 70, dmg, 'terra', 110);
+    } else if (el === 'vento') {
+      [-0.18, 0.18].forEach((off) =>
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: 'p1',
+            element: 'vento',
+            style: 'wind_blade',
+            x: sx,
+            y: sy,
+            vx: Math.cos(angle + off) * 270,
+            vy: Math.sin(angle + off) * 270,
+            radius: 6,
+            damage: Math.round(dmg * 0.62),
+            life: 2.3,
+            bouncesLeft: 2,
+          })
+        )
+      );
+    } else if (el === 'raio') {
+      this.strikeLightning(p1, tx, ty, Math.round(dmg * 0.72), false, mob, caster);
+      const second = this.mobs.find((m) => m.id !== mob?.id && m.hp > 0);
+      if (second) {
+        this.strikeLightning(p1, second.x, second.y, Math.round(dmg * 0.6), false, second, undefined);
+      } else if (caster) {
+        this.delayedActions.push({
+          timer: 0.14,
+          run: () => {
+            if (p1.alive && caster.alive) {
+              this.strikeLightning(p1, caster.x, caster.y, Math.round(dmg * 0.55), false, undefined, caster);
+            }
+          },
+        });
+      }
+    } else if (el === 'luz') {
+      this.fireBeam(p1, angle, dmg, '#ffcd75', '#ffffff', 5);
+    } else if (el === 'sombra') {
+      this.projectiles.push(
+        new SpellProjectile({
+          owner: 'p1',
+          element: 'sombra',
+          style: 'void_orb',
+          x: sx,
+          y: sy,
+          vx: Math.cos(angle) * 175,
+          vy: Math.sin(angle) * 175,
+          radius: 8,
+          damage: dmg,
+          life: 2.8,
+          homingStrength: 3.6,
+        })
+      );
+    } else {
+      this.projectiles.push(
+        new SpellProjectile({
+          owner: 'p1',
+          element: 'veneno',
+          style: 'acid_glob',
+          x: sx,
+          y: sy,
+          vx: Math.cos(angle) * 210,
+          vy: Math.sin(angle) * 210,
+          radius: 8,
+          damage: dmg,
+          life: 2.2,
+        })
+      );
+    }
+  }
+
+  private executeSkill2Utility(p1: CasterBall, color: string): void {
+    const arch = p1.loadout.archetype;
+    this.audio.playHeal();
+    this.spawnBurst(p1.x, p1.y, color, '#ffffff', 12);
+
+    if (arch === 'cajado') {
+      // Barreira Rúnica: escudo + pulso repulsor
+      const sh = p1.addShield(Math.round(18 + p1.maxHp * 0.1));
+      if (sh > 0) this.spawnFloat(p1.x, p1.y - 10, `+${sh} ESC`, '#73eff7');
+      this.pushEnemiesAway(p1.x, p1.y, 75, 130);
+    } else if (arch === 'grimorio') {
+      // Ritmo Arcano: aceleração 3.2s + carga ult
+      p1.addStatus('haste', 3.2);
+      p1.addUltCharge(14);
+    } else if (arch === 'cetro') {
+      // Impulso Cinético: limpa debuffs + arrancada + pulso leve
+      p1.clearStatus('freeze');
+      p1.clearStatus('burn');
+      p1.clearStatus('poison');
+      p1.addStatus('haste', 2.0);
+      const ang = Math.atan2(p1.vy, p1.vx);
+      p1.vx = Math.cos(ang) * p1.targetSpeed * 1.45;
+      p1.vy = Math.sin(ang) * p1.targetSpeed * 1.45;
+    } else {
+      // Relíquia — Sifão Vital: cura 12% HP + 16% Ult
+      const h = p1.heal(Math.round(p1.maxHp * 0.12));
+      if (h > 0) this.spawnFloat(p1.x, p1.y - 10, `+${h} HP`, '#56c473');
+      p1.addUltCharge(16);
+    }
+  }
+
+  private executeSkill3Signature(
+    p1: CasterBall,
+    angle: number,
+    sx: number,
+    sy: number,
+    tx: number,
+    ty: number,
+    mob?: MobEntity,
+    caster?: CasterBall
+  ): void {
+    const el = p1.elementId;
+    // Balanceado: ~1.35x dividido em controle/área (não ofusca o Supremo nem a Build)
+    const dmg = Math.max(8, Math.round(p1.scaledPrimaryDamage * 1.35));
+    this.audio.playCast(el);
+    this.screenShake = Math.max(this.screenShake, 0.1);
+
+    if (el === 'fogo') {
+      this.spawnHazard('fire', 'p1', 'fogo', tx, ty, 32, 3.6);
+      [-0.26, 0, 0.26].forEach((o) =>
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: 'p1',
+            element: 'fogo',
+            style: 'fireball',
+            x: sx,
+            y: sy,
+            vx: Math.cos(angle + o) * 205,
+            vy: Math.sin(angle + o) * 205,
+            radius: 7,
+            damage: Math.round(dmg * 0.45),
+            life: 2.1,
+          })
+        )
+      );
+    } else if (el === 'agua') {
+      [-0.24, 0, 0.24].forEach((o) =>
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: 'p1',
+            element: 'agua',
+            style: 'ice_shard',
+            x: sx,
+            y: sy,
+            vx: Math.cos(angle + o) * 230,
+            vy: Math.sin(angle + o) * 230,
+            radius: 6,
+            damage: Math.round(dmg * 0.46),
+            life: 2.0,
+          })
+        )
+      );
+    } else if (el === 'terra') {
+      p1.addShield(Math.round(24 + p1.maxHp * 0.06));
+      [-0.3, -0.1, 0.1, 0.3].forEach((o) =>
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: 'p1',
+            element: 'terra',
+            style: 'crystal_shard',
+            x: sx,
+            y: sy,
+            vx: Math.cos(angle + o) * 195,
+            vy: Math.sin(angle + o) * 195,
+            radius: 6,
+            damage: Math.round(dmg * 0.38),
+            life: 2.0,
+            bouncesLeft: 1,
+          })
+        )
+      );
+    } else if (el === 'vento') {
+      this.spawnHazard('gravity', 'p1', 'vento', tx, ty, 46, 3.8);
+      this.pushEnemiesAway(p1.x, p1.y, 65, 95);
+    } else if (el === 'raio') {
+      for (let i = 0; i < 3; i++) {
+        this.delayedActions.push({
+          timer: i * 0.14,
+          run: () => {
+            if (!p1.alive) return;
+            const pt = this.getPrimaryTargetPoint();
+            if (!pt) return;
+            this.strikeLightning(p1, pt.x, pt.y, Math.round(dmg * 0.46), false, pt.mob, pt.caster);
+          },
+        });
+      }
+    } else if (el === 'luz') {
+      const h = p1.heal(Math.round(p1.maxHp * 0.1));
+      if (h > 0) this.spawnFloat(p1.x, p1.y - 10, `+${h} HP`, '#56c473');
+      [-0.22, 0, 0.22].forEach((o) => this.fireBeam(p1, angle + o, Math.round(dmg * 0.5), '#fff2b2', '#ffffff', 3));
+    } else if (el === 'sombra') {
+      this.projectiles.push(
+        new SpellProjectile({
+          owner: 'p1',
+          element: 'sombra',
+          style: 'singularity',
+          x: sx,
+          y: sy,
+          vx: Math.cos(angle) * 115,
+          vy: Math.sin(angle) * 115,
+          radius: 9,
+          damage: dmg,
+          life: 2.6,
+          homingStrength: 3.2,
+        })
+      );
+    } else {
+      [-0.18, 0.18].forEach((o) =>
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: 'p1',
+            element: 'veneno',
+            style: 'spore_pod',
+            x: sx,
+            y: sy,
+            vx: Math.cos(angle + o) * 175,
+            vy: Math.sin(angle + o) * 175,
+            radius: 7,
+            damage: Math.round(dmg * 0.6),
+            life: 2.2,
+          })
+        )
+      );
+    }
+  }
+
+  private applyAreaDamageAround(
+    cx: number,
+    cy: number,
+    range: number,
+    dmg: number,
+    el: ElementId,
+    kb: number
+  ): void {
+    if (this.mode === 'coliseum' && this.p2?.alive) {
+      if (Math.hypot(this.p2.x - cx, this.p2.y - cy) <= range + this.p2.radius) {
+        this.damageCaster(this.p1, this.p2, el, dmg, kb, false);
+      }
+    } else {
+      for (const m of [...this.mobs]) {
+        if (m.hp > 0 && Math.hypot(m.x - cx, m.y - cy) <= range + m.radius) {
+          this.damageMob(m, dmg, el, false, this.p1);
+        }
+      }
+    }
+  }
+
+  private pushEnemiesAway(cx: number, cy: number, range: number, force: number): void {
+    if (this.mode === 'coliseum' && this.p2?.alive) {
+      const dx = this.p2.x - cx;
+      const dy = this.p2.y - cy;
+      const d = Math.max(1, Math.hypot(dx, dy));
+      if (d <= range) {
+        this.p2.vx += (dx / d) * force;
+        this.p2.vy += (dy / d) * force;
+      }
+    } else {
+      for (const m of this.mobs) {
+        const dx = m.x - cx;
+        const dy = m.y - cy;
+        const d = Math.max(1, Math.hypot(dx, dy));
+        if (d <= range) {
+          m.vx += (dx / d) * force;
+          m.vy += (dy / d) * force;
+        }
+      }
     }
   }
 
@@ -117,6 +503,7 @@ export class GameEngine {
     this.clearArenaObjects();
     this.p2 = null;
     this.coliseumWinner = null;
+    this.coliseumIsBoss = false;
     this.waveInFloor = 1;
     this.respawnTimer = 0;
 
@@ -128,11 +515,12 @@ export class GameEngine {
     });
 
     this.spawnFarmWave();
-    this.showBanner(`ANDAR ${this.store.data.floor} • FARM INFINITO`, '#73eff7', 1.1);
+    this.showBanner(`ANDAR ${this.store.data.floor} · FARM PVE`, '#dfbe82', 1.1);
   }
 
   public startGemMine(): void {
     this.mode = 'gem_mine';
+    this.audio.setIntenseMode(false);
     this.clearArenaObjects();
     this.p2 = null;
     this.coliseumWinner = null;
@@ -149,37 +537,40 @@ export class GameEngine {
     });
 
     for (let i = 0; i < 4; i++) this.spawnGeodeMob();
-    this.showBanner('💎 MINA DE GEMAS (20s)!', '#73eff7', 1.2);
+    this.showBanner('MINA CRISTALINA · 20s', '#73eff7', 1.2);
   }
 
-  public startColiseum(rivalElement: ElementId, ranked: boolean): void {
+  public startColiseumTournament(): void {
     this.mode = 'coliseum';
     this.audio.setIntenseMode(true);
     this.clearArenaObjects();
-    this.coliseumRanked = ranked;
     this.coliseumWinner = null;
     this.coliseumElapsed = 0;
 
-    const p1Loadout = this.store.computePlayerLoadout();
-    const p2Loadout = this.store.buildColiseumGladiator(rivalElement, ranked);
+    const t = this.store.data.tournament;
+    const opp = this.store.buildTournamentOpponent();
+    this.coliseumOpponentName = opp.name;
+    this.coliseumIsBoss = opp.isBoss;
 
     this.p1 = new CasterBall({
       side: 'p1',
-      loadout: p1Loadout,
+      loadout: this.store.computePlayerLoadout(),
       x: ARENA_W * 0.5,
       y: ARENA_H - 58,
     });
     this.p2 = new CasterBall({
       side: 'p2',
-      loadout: p2Loadout,
+      loadout: opp.loadout,
       x: ARENA_W * 0.5,
       y: 58,
     });
+    this.skillCooldowns = [0, 0, 0];
 
+    const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][t.difficulty - 1] ?? `${t.difficulty}`;
     this.showBanner(
-      ranked ? `COLISEU • RANK ${this.store.data.coliseumRank}` : 'COLISEU 1x1!',
-      '#ffcd75',
-      1.1
+      opp.isBoss ? `CHEFE FINAL · COLISEU ${roman}` : `COLISEU ${roman} · RODADA ${t.currentRound}/5`,
+      opp.isBoss ? '#df4b4b' : '#dfbe82',
+      1.2
     );
   }
 
@@ -197,27 +588,24 @@ export class GameEngine {
     this.koSlowMoTimer = 0;
   }
 
-  // === GERAÇÃO DE ONDAS E MOBS INFINITOS ===
+  // === GERAÇÃO DE MOBS PVE (CURVA MAIS DESAFIADORA!) ===
 
   private spawnFarmWave(): void {
     const floor = this.store.data.floor;
-    const scale = Math.pow(1.17, floor - 1);
+    // Dificuldade mais exigente por andar!
+    const hpScale = Math.pow(1.25, floor - 1);
+    const dmgScale = Math.pow(1.16, floor - 1);
     const elements = ELEMENT_LIST.map((e) => e.id);
     const floorElement = elements[(floor - 1) % elements.length];
 
     if (this.waveInFloor < 4) {
-      // Ondas 1 a 3: múltiplos mobs simultâneos (3 a 6 inimigos!)
       const count = Math.min(6, 3 + Math.floor((floor + this.waveInFloor) / 2));
       for (let i = 0; i < count; i++) {
         const kind: MobKind =
-          i === 0 && this.waveInFloor >= 2
-            ? 'golem'
-            : i % 2 === 0
-            ? 'slime'
-            : 'wisp';
+          i === 0 && this.waveInFloor >= 2 ? 'golem' : i % 2 === 0 ? 'slime' : 'wisp';
         const el = i % 3 === 0 ? elements[Math.floor(Math.random() * elements.length)] : floorElement;
         const radius = kind === 'golem' ? 12 : kind === 'wisp' ? 8 : 10;
-        const baseHp = kind === 'golem' ? 58 : kind === 'wisp' ? 32 : 42;
+        const baseHp = kind === 'golem' ? 74 : kind === 'wisp' ? 42 : 54;
         const angle = (Math.PI * 2 * i) / count;
         const spawnX = ARENA_W * 0.5 + Math.cos(angle) * 62;
         const spawnY = 74 + Math.sin(angle) * 32 + (Math.random() - 0.5) * 16;
@@ -229,28 +617,26 @@ export class GameEngine {
           name: kind === 'golem' ? 'Golem' : kind === 'wisp' ? 'Fogo-Fátuo' : 'Slime',
           x: Math.max(BOUNDS.left + 16, Math.min(BOUNDS.right - 16, spawnX)),
           y: Math.max(BOUNDS.top + 16, Math.min(BOUNDS.bottom - 95, spawnY)),
-          vx: (Math.random() - 0.5) * 85,
-          vy: (Math.random() - 0.5) * 85,
+          vx: (Math.random() - 0.5) * 92,
+          vy: (Math.random() - 0.5) * 92,
           radius,
-          hp: Math.round(baseHp * scale),
-          maxHp: Math.round(baseHp * scale),
-          shield: kind === 'golem' ? Math.round(14 * scale) : 0,
-          maxShield: kind === 'golem' ? Math.round(14 * scale) : 0,
-          contactDamage: Math.max(4, Math.round(6 * Math.pow(1.12, floor - 1))),
-          spellDamage: Math.max(5, Math.round(7 * Math.pow(1.12, floor - 1))),
-          castTimer: Math.random() * 1.6,
-          castInterval: kind === 'wisp' ? 2.5 : 3.2,
+          hp: Math.round(baseHp * hpScale),
+          maxHp: Math.round(baseHp * hpScale),
+          shield: kind === 'golem' ? Math.round(22 * hpScale) : 0,
+          maxShield: kind === 'golem' ? Math.round(22 * hpScale) : 0,
+          contactDamage: Math.max(6, Math.round(8 * dmgScale)),
+          spellDamage: Math.max(7, Math.round(9 * dmgScale)),
+          castTimer: Math.random() * 1.4,
+          castInterval: kind === 'wisp' ? 2.2 : 2.9,
           hitFlash: 0,
           scaleX: 1,
           scaleY: 1,
           statuses: [],
-          goldValue: Math.round((8 + floor * 3) * (kind === 'golem' ? 1.4 : 1.0)),
-          xpValue: Math.round((10 + floor * 4) * (kind === 'golem' ? 1.5 : 1.0)),
+          goldBase: Math.round((8 + floor * 3) * (kind === 'golem' ? 1.4 : 1.0)),
         });
       }
     } else {
-      // Onda 4: CHEFE DO ANDAR!
-      const bossHp = Math.round(165 * scale);
+      const bossHp = Math.round(220 * hpScale);
       this.mobs.push({
         id: `boss_${nextMobId++}`,
         kind: 'boss',
@@ -258,23 +644,22 @@ export class GameEngine {
         name: `Guardião A${floor}`,
         x: ARENA_W * 0.5,
         y: 66,
-        vx: (Math.random() < 0.5 ? -1 : 1) * 95,
-        vy: 60,
+        vx: (Math.random() < 0.5 ? -1 : 1) * 102,
+        vy: 64,
         radius: 17,
         hp: bossHp,
         maxHp: bossHp,
-        shield: Math.round(35 * scale),
-        maxShield: Math.round(35 * scale),
-        contactDamage: Math.round(10 * Math.pow(1.12, floor - 1)),
-        spellDamage: Math.round(12 * Math.pow(1.13, floor - 1)),
-        castTimer: 0.6,
-        castInterval: 1.85,
+        shield: Math.round(50 * hpScale),
+        maxShield: Math.round(50 * hpScale),
+        contactDamage: Math.round(13 * dmgScale),
+        spellDamage: Math.round(15 * dmgScale),
+        castTimer: 0.5,
+        castInterval: 1.65,
         hitFlash: 0,
         scaleX: 1,
         scaleY: 1,
         statuses: [],
-        goldValue: Math.round(40 + floor * 18),
-        xpValue: Math.round(52 + floor * 22),
+        goldBase: Math.round(36 + floor * 16),
       });
       this.audio.setIntenseMode(true);
       this.showBanner(`CHEFE DO ANDAR ${floor}`, '#dfbe82', 1.3);
@@ -283,7 +668,7 @@ export class GameEngine {
 
   private spawnGeodeMob(): void {
     const floor = this.store.data.maxFloor;
-    const hp = Math.round(34 * Math.pow(1.12, floor - 1));
+    const hp = Math.round(42 * Math.pow(1.16, floor - 1));
     const elPool: ElementId[] = ['terra', 'agua', 'luz', 'raio', 'sombra'];
     const el = elPool[Math.floor(Math.random() * elPool.length)];
     this.mobs.push({
@@ -293,14 +678,14 @@ export class GameEngine {
       name: 'Geodo',
       x: BOUNDS.left + 22 + Math.random() * (BOUNDS.right - BOUNDS.left - 44),
       y: BOUNDS.top + 22 + Math.random() * 140,
-      vx: (Math.random() - 0.5) * 75,
-      vy: (Math.random() - 0.5) * 75,
+      vx: (Math.random() - 0.5) * 78,
+      vy: (Math.random() - 0.5) * 78,
       radius: 10,
       hp,
       maxHp: hp,
       shield: 0,
       maxShield: 0,
-      contactDamage: 2,
+      contactDamage: 3,
       spellDamage: 0,
       castTimer: 99,
       castInterval: 99,
@@ -308,8 +693,7 @@ export class GameEngine {
       scaleX: 1,
       scaleY: 1,
       statuses: [],
-      goldValue: 6 + floor * 2,
-      xpValue: 8 + floor * 3,
+      goldBase: 6 + floor * 2,
       isGemMob: true,
     });
   }
@@ -331,6 +715,20 @@ export class GameEngine {
 
     const dt = clamped * timeScale;
     this.updateFX(dt);
+
+    // Atualiza cooldowns das 3 habilidades ativas + Auto-Cast se ativado!
+    for (let i = 0; i < 3; i++) {
+      if (this.skillCooldowns[i] > 0) {
+        this.skillCooldowns[i] = Math.max(0, this.skillCooldowns[i] - dt);
+      }
+    }
+    if (this.store.data.autoCastSkills && this.p1?.alive && this.respawnTimer <= 0) {
+      for (let i = 0; i < 3; i++) {
+        if (this.skillCooldowns[i] <= 0) {
+          if (this.triggerActiveSkill(i as 0 | 1 | 2)) break;
+        }
+      }
+    }
 
     for (let i = this.delayedActions.length - 1; i >= 0; i--) {
       this.delayedActions[i].timer -= dt;
@@ -354,7 +752,6 @@ export class GameEngine {
       return;
     }
 
-    // Farm Infinito ou Mina de Gemas
     if (this.mode === 'gem_mine') {
       this.gemMineTimer -= clamped;
       this.gemMineSpawnTimer -= dt;
@@ -367,7 +764,7 @@ export class GameEngine {
         const gems = this.gemMineGemsDropped;
         this.callbacks.onGemMineFinish?.(dust, gems);
         this.startInfiniteFarm();
-        this.showBanner(`💎 +${dust} FRAG. | +${gems} GEMAS!`, '#73eff7', 1.6);
+        this.showBanner(`+${dust} FRAG. · +${gems} GEMAS`, '#73eff7', 1.6);
         return;
       }
     }
@@ -380,6 +777,7 @@ export class GameEngine {
         this.p1.y = ARENA_H - 64;
         this.spawnShockwave(this.p1.x, this.p1.y, 40, '#73eff7', '#ffffff');
         this.waveInFloor = 1;
+        this.audio.setIntenseMode(false);
         this.mobs = [];
         this.projectiles = [];
         this.spawnFarmWave();
@@ -395,16 +793,13 @@ export class GameEngine {
           this.waveInFloor += 1;
           this.spawnFarmWave();
         } else {
-          // Andar completo! Avança infinito!
           const res = this.store.advanceInfiniteFloor();
+          this.audio.setIntenseMode(false);
           this.p1.heal(Math.round(this.p1.maxHp * 0.45));
-          this.p1.addShield(20);
+          this.p1.addShield(18);
           this.waveInFloor = 1;
           this.spawnFarmWave();
-          this.showBanner(`▲ ANDAR ${res.newFloor}! +1⭐ SKILL`, '#ffcd75', 1.3);
-          if (res.droppedItem) {
-            this.callbacks.onLootNotify?.(`Drop do Chefe: ${res.droppedItem.icon} ${res.droppedItem.name}!`);
-          }
+          this.showBanner(`ANDAR ${res.newFloor} ALCANÇADO`, '#dfbe82', 1.3);
         }
       }
     }
@@ -414,7 +809,7 @@ export class GameEngine {
     this.stepFarm(sub);
   }
 
-  // === PASSO FÍSICO: FARM INFINITO & MINA DE GEMAS ===
+  // === PASSO FÍSICO: FARM PVE ===
 
   private stepFarm(dt: number): void {
     const p1 = this.p1;
@@ -423,26 +818,23 @@ export class GameEngine {
     p1.updateVisualTimers(dt);
     this.updateCasterMovement(p1, dt);
 
-    // Mira sempre no inimigo mais próximo
     const nearest = this.findNearestMob(p1.x, p1.y);
     if (nearest) {
       p1.aimAngle = Math.atan2(nearest.y - p1.y, nearest.x - p1.x);
       p1.castProgress += dt / p1.effectiveCastInterval;
-      p1.addUltCharge(dt * 8.5);
+      p1.addUltCharge(dt * 8.2);
       if (p1.castProgress >= 1.0) {
         p1.castProgress = 0;
         this.castPlayerSpellAtTarget(p1, nearest.x, nearest.y, nearest);
       }
     }
 
-    // Atualiza Mobs
     for (let i = this.mobs.length - 1; i >= 0; i--) {
       const m = this.mobs[i];
       if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
       m.scaleX += (1 - m.scaleX) * Math.min(1, dt * 12);
       m.scaleY += (1 - m.scaleY) * Math.min(1, dt * 12);
 
-      // Status DoT nos mobs
       for (let s = m.statuses.length - 1; s >= 0; s--) {
         const st = m.statuses[s];
         st.duration -= dt;
@@ -460,15 +852,14 @@ export class GameEngine {
 
       const frozen = m.statuses.some((s) => s.kind === 'freeze');
       if (!frozen) {
-        // Movimento dinâmico suave (persegue levemente no farm ou quica na mina)
         const dx = p1.x - m.x;
         const dy = p1.y - m.y;
         const d = Math.max(1, Math.hypot(dx, dy));
-        const pull = m.kind === 'geode' ? -18 : m.kind === 'boss' ? 42 : 34;
+        const pull = m.kind === 'geode' ? -18 : m.kind === 'boss' ? 46 : 38;
         m.vx += (dx / d) * pull * dt;
         m.vy += (dy / d) * pull * dt;
 
-        const maxSpd = m.kind === 'wisp' ? 112 : m.kind === 'boss' ? 105 : 88;
+        const maxSpd = m.kind === 'wisp' ? 116 : m.kind === 'boss' ? 110 : 92;
         const spd = Math.hypot(m.vx, m.vy);
         if (spd > maxSpd) {
           m.vx = (m.vx / spd) * maxSpd;
@@ -478,7 +869,6 @@ export class GameEngine {
         m.y += m.vy * dt;
       }
 
-      // Paredes dos mobs
       if (m.x - m.radius < BOUNDS.left) {
         m.x = BOUNDS.left + m.radius;
         m.vx = Math.abs(m.vx);
@@ -494,7 +884,6 @@ export class GameEngine {
         m.vy = -Math.abs(m.vy);
       }
 
-      // Colisão física Mob vs Jogador
       const cdx = m.x - p1.x;
       const cdy = m.y - p1.y;
       const cdist = Math.hypot(cdx, cdy);
@@ -514,16 +903,14 @@ export class GameEngine {
         p1.triggerSquash(nx, ny, 0.22);
         this.audio.playBounce();
 
-        // Troca de dano de contato
         const res = p1.takeDamage(m.contactDamage);
-        this.damageMob(m, Math.max(4, Math.round(p1.scaledPrimaryDamage * 0.35)), p1.elementId, false);
+        this.damageMob(m, Math.max(4, Math.round(p1.scaledPrimaryDamage * 0.32)), p1.elementId, false);
         if (res.defeated) {
           this.handleFarmPlayerDeath();
           return;
         }
       }
 
-      // Disparo de projéteis de Wisps/Chefes contra o jogador
       if (m.spellDamage > 0 && !frozen) {
         m.castTimer += dt;
         if (m.castTimer >= m.castInterval) {
@@ -539,8 +926,8 @@ export class GameEngine {
                 style: m.kind === 'boss' ? 'fireball' : 'void_orb',
                 x: m.x + Math.cos(ang) * (m.radius + 4),
                 y: m.y + Math.sin(ang) * (m.radius + 4),
-                vx: Math.cos(ang) * (m.kind === 'boss' ? 148 : 122),
-                vy: Math.sin(ang) * (m.kind === 'boss' ? 148 : 122),
+                vx: Math.cos(ang) * (m.kind === 'boss' ? 156 : 128),
+                vy: Math.sin(ang) * (m.kind === 'boss' ? 156 : 128),
                 radius: m.kind === 'boss' ? 6 : 5,
                 damage: m.spellDamage,
                 life: 2.3,
@@ -559,7 +946,7 @@ export class GameEngine {
     this.respawnTimer = 1.25;
     this.screenShake = 0.22;
     this.spawnShockwave(this.p1.x, this.p1.y, 44, '#e43b44', '#ffffff');
-    this.showBanner('RECONJURANDO NO ANDAR...', '#feae34', 1.2);
+    this.showBanner('RECONJURANDO NO ANDAR', '#dfbe82', 1.2);
   }
 
   private findNearestMob(x: number, y: number): MobEntity | null {
@@ -576,7 +963,7 @@ export class GameEngine {
     return best;
   }
 
-  // === PASSO FÍSICO: COLISEU 1x1 ===
+  // === TORNEIO DO COLISEU ===
 
   private stepColiseum(dt: number): void {
     const p1 = this.p1;
@@ -602,7 +989,6 @@ export class GameEngine {
       }
     }
 
-    // Colisão direta P1 vs P2
     const dx = p2.x - p1.x;
     const dy = p2.y - p1.y;
     const d = Math.hypot(dx, dy);
@@ -638,8 +1024,16 @@ export class GameEngine {
     const loser = winner === 'p1' ? this.p2! : this.p1;
     this.spawnShockwave(loser.x, loser.y, 64, '#ffffff', loser.element.palette.light);
     this.spawnBurst(loser.x, loser.y, '#fee761', loser.element.palette.mid, 32);
-    this.showBanner(winner === 'p1' ? '🏆 VITÓRIA NO COLISEU!' : '💀 DERROTA NO COLISEU', '#ffcd75', 2.0);
-    this.callbacks.onColiseumFinish?.(winner, this.coliseumRanked);
+    this.showBanner(
+      winner === 'p1'
+        ? this.coliseumIsBoss
+          ? 'LORDE DO COLISEU DERROTADO'
+          : 'VITÓRIA NO COLISEU'
+        : 'DERROTA NO COLISEU',
+      winner === 'p1' ? '#dfbe82' : '#d94646',
+      2.0
+    );
+    this.callbacks.onColiseumFinish?.(winner);
   }
 
   // === MOVIMENTO, STATUS E CONJURAÇÃO COMPARTILHADOS ===
@@ -668,13 +1062,13 @@ export class GameEngine {
     ball.trailTimer += dt;
     if (ball.trailTimer >= 0.055 && !ball.hasStatus('freeze')) {
       ball.trailTimer = 0;
-      const isUpgradedGlow = ball.loadout.weaponUpgrade >= 6;
+      const glow = ball.loadout.weaponUpgrade >= 6;
       this.particles.push({
         x: ball.x + (Math.random() - 0.5) * 8,
         y: ball.y + (Math.random() - 0.5) * 8,
         vx: -ball.vx * 0.12,
         vy: -ball.vy * 0.12,
-        color: isUpgradedGlow && Math.random() < 0.35 ? '#fee761' : ball.element.palette.light,
+        color: glow && Math.random() < 0.35 ? '#fee761' : ball.element.palette.light,
         size: Math.random() < 0.5 ? 2 : 3,
         life: 0.24,
         maxLife: 0.24,
@@ -803,15 +1197,11 @@ export class GameEngine {
 
     if (el === 'luz') {
       caster.addStatus('haste', 1.8);
-      for (const a of angles) {
-        this.fireBeam(caster, a, dmg, '#ffcd75', '#ffffff', 4);
-      }
+      for (const a of angles) this.fireBeam(caster, a, dmg, '#ffcd75', '#ffffff', 4);
       return;
     }
 
-    if (el === 'terra') {
-      caster.addShield(10);
-    }
+    if (el === 'terra') caster.addShield(10);
 
     const styleMap: Record<ElementId, SpellProjectile['style']> = {
       fogo: 'fireball',
@@ -870,37 +1260,13 @@ export class GameEngine {
     if (el === 'fogo') {
       [-0.3, 0, 0.3].forEach((o) =>
         this.projectiles.push(
-          new SpellProjectile({
-            owner: caster.side,
-            element: 'fogo',
-            style: 'plasma_orb',
-            x: sx,
-            y: sy,
-            vx: Math.cos(angle + o) * 210,
-            vy: Math.sin(angle + o) * 210,
-            radius: 9,
-            damage: Math.round(dmg * 0.8),
-            life: 2.3,
-            isUltimate: true,
-          })
+          new SpellProjectile({ owner: caster.side, element: 'fogo', style: 'plasma_orb', x: sx, y: sy, vx: Math.cos(angle + o) * 210, vy: Math.sin(angle + o) * 210, radius: 9, damage: Math.round(dmg * 0.8), life: 2.3, isUltimate: true })
         )
       );
     } else if (el === 'agua') {
       [-0.45, -0.22, 0, 0.22, 0.45].forEach((o) =>
         this.projectiles.push(
-          new SpellProjectile({
-            owner: caster.side,
-            element: 'agua',
-            style: 'ice_shard',
-            x: sx,
-            y: sy,
-            vx: Math.cos(angle + o) * 235,
-            vy: Math.sin(angle + o) * 235,
-            radius: 6,
-            damage: Math.round(dmg * 0.7),
-            life: 2.2,
-            isUltimate: true,
-          })
+          new SpellProjectile({ owner: caster.side, element: 'agua', style: 'ice_shard', x: sx, y: sy, vx: Math.cos(angle + o) * 235, vy: Math.sin(angle + o) * 235, radius: 6, damage: Math.round(dmg * 0.7), life: 2.2, isUltimate: true })
         )
       );
     } else if (el === 'terra') {
@@ -908,20 +1274,7 @@ export class GameEngine {
       for (let i = 0; i < 6; i++) {
         const a = angle + (i - 2.5) * 0.34;
         this.projectiles.push(
-          new SpellProjectile({
-            owner: caster.side,
-            element: 'terra',
-            style: 'crystal_shard',
-            x: caster.x + Math.cos(a) * 18,
-            y: caster.y + Math.sin(a) * 18,
-            vx: Math.cos(a) * 200,
-            vy: Math.sin(a) * 200,
-            radius: 7,
-            damage: Math.round(dmg * 0.72),
-            life: 2.2,
-            bouncesLeft: 1,
-            isUltimate: true,
-          })
+          new SpellProjectile({ owner: caster.side, element: 'terra', style: 'crystal_shard', x: caster.x + Math.cos(a) * 18, y: caster.y + Math.sin(a) * 18, vx: Math.cos(a) * 200, vy: Math.sin(a) * 200, radius: 7, damage: Math.round(dmg * 0.72), life: 2.2, bouncesLeft: 1, isUltimate: true })
         );
       }
     } else if (el === 'vento') {
@@ -930,20 +1283,7 @@ export class GameEngine {
       this.spawnHazard('gravity', caster.side, 'vento', gx, gy, 48, 3.6);
       [-0.36, -0.12, 0.12, 0.36].forEach((o) =>
         this.projectiles.push(
-          new SpellProjectile({
-            owner: caster.side,
-            element: 'vento',
-            style: 'wind_blade',
-            x: sx,
-            y: sy,
-            vx: Math.cos(angle + o) * 260,
-            vy: Math.sin(angle + o) * 260,
-            radius: 6,
-            damage: Math.round(dmg * 0.65),
-            life: 2.5,
-            bouncesLeft: 2,
-            isUltimate: true,
-          })
+          new SpellProjectile({ owner: caster.side, element: 'vento', style: 'wind_blade', x: sx, y: sy, vx: Math.cos(angle + o) * 260, vy: Math.sin(angle + o) * 260, radius: 6, damage: Math.round(dmg * 0.65), life: 2.5, bouncesLeft: 2, isUltimate: true })
         )
       );
     } else if (el === 'raio') {
@@ -966,39 +1306,14 @@ export class GameEngine {
       );
     } else if (el === 'sombra') {
       this.projectiles.push(
-        new SpellProjectile({
-          owner: caster.side,
-          element: 'sombra',
-          style: 'singularity',
-          x: sx,
-          y: sy,
-          vx: Math.cos(angle) * 115,
-          vy: Math.sin(angle) * 115,
-          radius: 11,
-          damage: dmg,
-          life: 3.0,
-          homingStrength: 3.6,
-          isUltimate: true,
-        })
+        new SpellProjectile({ owner: caster.side, element: 'sombra', style: 'singularity', x: sx, y: sy, vx: Math.cos(angle) * 115, vy: Math.sin(angle) * 115, radius: 11, damage: dmg, life: 3.0, homingStrength: 3.6, isUltimate: true })
       );
     } else if (el === 'veneno') {
       const h = caster.heal(Math.round(28 * caster.loadout.damageMult));
       if (h > 0) this.spawnFloat(caster.x, caster.y - 20, `+${h} HP`, '#63c74d', true);
       [-0.32, 0, 0.32].forEach((o) =>
         this.projectiles.push(
-          new SpellProjectile({
-            owner: caster.side,
-            element: 'veneno',
-            style: 'spore_pod',
-            x: sx,
-            y: sy,
-            vx: Math.cos(angle + o) * 170,
-            vy: Math.sin(angle + o) * 170,
-            radius: 8,
-            damage: Math.round(dmg * 0.72),
-            life: 2.3,
-            isUltimate: true,
-          })
+          new SpellProjectile({ owner: caster.side, element: 'veneno', style: 'spore_pod', x: sx, y: sy, vx: Math.cos(angle + o) * 170, vy: Math.sin(angle + o) * 170, radius: 8, damage: Math.round(dmg * 0.72), life: 2.3, isUltimate: true })
         )
       );
     }
@@ -1025,21 +1340,11 @@ export class GameEngine {
       pts.push({ x: caster.x + dx * t + px * jit, y: caster.y + dy * t + py * jit });
     }
     pts.push({ x: tx, y: ty });
-    this.lightningBolts.push({
-      points: pts,
-      color: isUlt ? '#73eff7' : '#fee761',
-      coreColor: '#ffffff',
-      life: 0.22,
-      maxLife: 0.22,
-      width: isUlt ? 3 : 2,
-    });
+    this.lightningBolts.push({ points: pts, color: isUlt ? '#73eff7' : '#fee761', coreColor: '#ffffff', life: 0.22, maxLife: 0.22, width: isUlt ? 3 : 2 });
     this.audio.playCast('raio');
 
-    if (mobTarget && mobTarget.hp > 0) {
-      this.damageMob(mobTarget, damage, 'raio', isUlt, caster);
-    } else if (casterTarget && casterTarget.alive) {
-      this.damageCaster(caster, casterTarget, 'raio', damage, 65, isUlt);
-    }
+    if (mobTarget && mobTarget.hp > 0) this.damageMob(mobTarget, damage, 'raio', isUlt, caster);
+    else if (casterTarget && casterTarget.alive) this.damageCaster(caster, casterTarget, 'raio', damage, 65, isUlt);
   }
 
   private fireBeam(
@@ -1057,7 +1362,6 @@ export class GameEngine {
     const vx = x2 - caster.x;
     const vy = y2 - caster.y;
     const lenSq = vx * vx + vy * vy;
-
     const hitDist = (px: number, py: number) => {
       const t = Math.max(0, Math.min(1, ((px - caster.x) * vx + (py - caster.y) * vy) / lenSq));
       return Math.hypot(px - (caster.x + vx * t), py - (caster.y + vy * t));
@@ -1148,15 +1452,13 @@ export class GameEngine {
         wall = true;
       }
       if (wall) {
-        if (p.bouncesLeft > 0) {
-          p.bouncesLeft -= 1;
-        } else {
+        if (p.bouncesLeft > 0) p.bouncesLeft -= 1;
+        else {
           this.projectiles.splice(i, 1);
           continue;
         }
       }
 
-      // Colisão com alvos
       if (p.owner === 'p1') {
         if (this.mode === 'coliseum' && this.p2?.alive) {
           if (Math.hypot(this.p2.x - p.x, this.p2.y - p.y) <= this.p2.radius + p.radius) {
@@ -1225,13 +1527,7 @@ export class GameEngine {
     else mob.statuses.push({ kind, duration: dur, tickTimer: 0.65, stacks: 1 });
   }
 
-  private damageMob(
-    mob: MobEntity,
-    rawDmg: number,
-    el: ElementId,
-    isUlt: boolean,
-    caster?: CasterBall
-  ): void {
+  private damageMob(mob: MobEntity, rawDmg: number, el: ElementId, isUlt: boolean, caster?: CasterBall): void {
     if (mob.hp <= 0) return;
     const counter = evaluateCounter(el, mob.element);
     const isCrit = caster ? Math.random() < caster.loadout.critChance : false;
@@ -1253,17 +1549,9 @@ export class GameEngine {
     }
 
     this.audio.playHit(isCrit || isUlt);
-    this.spawnFloat(
-      mob.x,
-      mob.y - mob.radius - 4,
-      isCrit ? `${dmg}!` : `-${dmg}`,
-      isCrit ? '#fee761' : '#ffffff',
-      isCrit || isUlt
-    );
+    this.spawnFloat(mob.x, mob.y - mob.radius - 4, isCrit ? `${dmg}!` : `-${dmg}`, isCrit ? '#fee761' : '#ffffff', isCrit || isUlt);
 
-    if (mob.hp <= 0) {
-      this.onMobKilled(mob);
-    }
+    if (mob.hp <= 0) this.onMobKilled(mob);
   }
 
   private onMobKilled(mob: MobEntity): void {
@@ -1271,41 +1559,38 @@ export class GameEngine {
     const pal = getElement(mob.element).palette;
     this.spawnShockwave(mob.x, mob.y, mob.kind === 'boss' ? 48 : 26, pal.light, '#ffffff');
     this.spawnBurst(mob.x, mob.y, '#fee761', pal.light, mob.kind === 'boss' ? 24 : 11);
-
-    const reward = this.store.addFarmReward(mob.goldValue, mob.xpValue);
-    this.spawnFloat(mob.x, mob.y - 6, `+${reward.gold}🪙`, '#dfbe82');
     this.p1.addUltCharge(10);
-
-    if (reward.leveledUp) {
-      this.audio.playUltimate();
-      this.p1.applyLiveLoadout(this.store.computePlayerLoadout());
-      this.p1.fullRestore();
-      this.spawnShockwave(this.p1.x, this.p1.y, 48, '#dfbe82', '#ffffff');
-      this.showBanner(`NÍVEL ${reward.newLevel} ALCANÇADO`, '#dfbe82', 1.4);
-      this.callbacks.onLootNotify?.(`Subiu para Nível ${reward.newLevel}! +1 Ponto de Habilidade`);
-    }
 
     if (mob.isGemMob) {
       const dust = 5 + Math.floor(Math.random() * 5);
       this.store.addGemDust(dust);
       this.gemMineDustEarned += dust;
-      this.spawnFloat(mob.x, mob.y - 16, `+${dust}💎`, '#73eff7', true);
-      if (Math.random() < 0.24) {
+      this.spawnFloat(mob.x, mob.y - 14, `+${dust}💎`, '#73eff7', true);
+      if (Math.random() < 0.26) {
         const gem = this.store.grantRandomGem();
         this.gemMineGemsDropped += 1;
-        this.spawnFloat(mob.x, mob.y - 26, 'GEMA!', '#fee761', true);
-        this.callbacks.onLootNotify?.(`Gema encontrada na Mina (${gem.kind.toUpperCase()})!`);
+        this.spawnFloat(mob.x, mob.y - 24, 'GEMA!', '#fee761', true);
+        this.callbacks.onLootNotify?.(`Gema obtida: ${gem.kind.toUpperCase()}!`);
       }
-    } else {
-      // Chance de dropar fragmentos de gema ou equipamento dos mobs comuns
-      if (Math.random() < (mob.kind === 'boss' ? 1.0 : 0.22)) {
-        const dust = mob.kind === 'boss' ? 10 : 2;
-        this.store.addGemDust(dust);
-      }
-      if (mob.kind !== 'boss' && Math.random() < 0.07) {
-        const it = this.store.grantRandomMobDrop();
-        this.callbacks.onLootNotify?.(`Drop de Mob: ${it.icon} ${it.name}!`);
-      }
+      return;
+    }
+
+    // PvE: ZERO XP! Ouro & Baús controlados exclusivamente pela Árvore de Habilidades!
+    const res = this.store.recordPveMobKill(mob.goldBase, mob.kind === 'boss');
+    if (res.goldEarned > 0) {
+      this.spawnFloat(mob.x, mob.y - 6, `+${res.goldEarned}🪙`, '#dfbe82');
+    }
+
+    if (res.chestDropped) {
+      this.audio.playUltimate();
+      this.spawnFloat(mob.x, mob.y - 18, `BAÚ ${res.chestDropped.category.toUpperCase()}!`, '#dfbe82', true);
+      this.callbacks.onLootNotify?.(
+        `Baú dropado: ${res.chestDropped.item.icon} ${res.chestDropped.item.name}!`
+      );
+    }
+
+    if (Math.random() < (mob.kind === 'boss' ? 1.0 : 0.18)) {
+      this.store.addGemDust(mob.kind === 'boss' ? 10 : 2);
     }
   }
 
@@ -1369,9 +1654,7 @@ export class GameEngine {
       isCrit || isUlt
     );
 
-    if (res.defeated) {
-      this.finishColiseum(attacker.side);
-    }
+    if (res.defeated) this.finishColiseum(attacker.side);
   }
 
   private spawnHazard(
@@ -1452,8 +1735,6 @@ export class GameEngine {
       }
     }
   }
-
-  // === FX ===
 
   private updateFX(dt: number): void {
     for (let i = this.particles.length - 1; i >= 0; i--) {

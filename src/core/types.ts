@@ -12,7 +12,7 @@ export type ElementId =
 
 export type Rarity = 'comum' | 'raro' | 'epico' | 'lendario';
 
-export type EquipSlot = 'weapon' | 'armor' | 'ring' | 'amulet';
+export type EquipSlot = 'weapon' | 'armor' | 'ring' | 'amulet' | 'soul';
 
 export type WeaponArchetype = 'cajado' | 'grimorio' | 'cetro' | 'reliquia';
 
@@ -29,8 +29,8 @@ export type SkillId =
   | 'ult_fury'
   | 'arcane_surge'
   | 'vitality'
-  | 'shield'
-  | 'greed';
+  | 'gold_harvest'
+  | 'chest_hunter';
 
 export type LiveMode = 'farm' | 'gem_mine' | 'coliseum';
 
@@ -77,6 +77,7 @@ export interface OwnedItem {
   upgrade: number; // 0..12
   element?: ElementId;
   archetype?: WeaponArchetype;
+  soulTier?: number; // Dificuldade do Coliseu que gerou a Alma Lendária
   icon: string;
   description: string;
   baseStats: ItemStatBonuses;
@@ -97,6 +98,14 @@ export interface EquippedBuildIds {
   armorUid: string | null;
   ringUid: string | null;
   amuletUid: string | null;
+  soulUid: string | null;
+}
+
+export interface ColiseumTournamentState {
+  difficulty: number; // 1, 2, 3... (aumenta após derrotar o Boss Final)
+  currentRound: number; // 1..5 (5 = Boss Final)
+  completions: number;
+  roundElements: ElementId[]; // 5 elementos sorteados para esta chave do torneio
 }
 
 export interface PlayerSaveData {
@@ -108,7 +117,8 @@ export interface PlayerSaveData {
   floor: number;
   maxFloor: number;
   totalKills: number;
-  coliseumRank: number;
+  autoCastSkills: boolean;
+  tournament: ColiseumTournamentState;
   inventory: OwnedItem[];
   gems: OwnedGem[];
   equipped: EquippedBuildIds;
@@ -118,6 +128,7 @@ export interface PlayerSaveData {
 
 export interface CombatLoadout {
   elementId: ElementId;
+  archetype: WeaponArchetype;
   weaponName: string;
   weaponRarity: Rarity;
   weaponUpgrade: number;
@@ -130,7 +141,20 @@ export interface CombatLoadout {
   lifesteal: number;
   extraProjectiles: number;
   critChance: number;
-  goldMult: number;
+  mobGoldLevel: number; // Nível do nó Alquimia de Ouro (0 = mobs não dão ouro!)
+  chestHunterLevel: number; // Nível do nó Caçador de Baús
+}
+
+export interface ActiveSkillDef {
+  slot: 0 | 1 | 2;
+  id: string;
+  name: string;
+  shortName: string;
+  icon: string;
+  cooldown: number; // seconds
+  description: string;
+  color: string;
+  kind: 'offensive' | 'utility' | 'signature';
 }
 
 export interface SpellPalette {
@@ -165,8 +189,7 @@ export interface MobEntity {
   scaleX: number;
   scaleY: number;
   statuses: StatusEffect[];
-  goldValue: number;
-  xpValue: number;
+  goldBase: number;
   isGemMob?: boolean;
 }
 

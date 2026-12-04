@@ -3,13 +3,16 @@ import {
   CombatLoadout,
   ElementId,
   EquipSlot,
+  GemKind,
   OwnedGem,
   OwnedItem,
   PlayerSaveData,
   Rarity,
   SkillId,
 } from './types';
+import { ELEMENT_LIST } from './ElementData';
 import {
+  createColiseumSoul,
   createGem,
   createOwnedItem,
   generateWeaponShopOffers,
@@ -20,16 +23,33 @@ import {
   getSkillNode,
   getUpgradeCost,
   MAX_WEAPON_UPGRADE,
+  rollChestCategoryFromDrop,
   rollChestItem,
-  rollMobDropItem,
   rollRandomGem,
 } from './ItemDatabase';
 
-const STORAGE_KEY = 'ball_x_elements_darkfantasy_v3';
+const STORAGE_KEY = 'ball_x_elements_coliseum_v4';
 export const GEM_CRAFT_COST = 35;
+export const COLISEUM_ROUNDS = 5;
 
 export function getXpForNextLevel(level: number): number {
-  return Math.round(70 + (level - 1) * 45 + (level - 1) * (level - 1) * 10);
+  return Math.round(75 + (level - 1) * 50 + (level - 1) * (level - 1) * 12);
+}
+
+function rollTournamentBracket(): ElementId[] {
+  const pool = [...ELEMENT_LIST.map((e) => e.id)].sort(() => Math.random() - 0.5);
+  return pool.slice(0, COLISEUM_ROUNDS);
+}
+
+export interface ColiseumRoundRewards {
+  xpEarned: number;
+  goldEarned: number;
+  gemDustEarned: number;
+  leveledUp: boolean;
+  newLevel: number;
+  tournamentCompleted: boolean;
+  soulAwarded: OwnedItem | null;
+  nextDifficulty: number;
 }
 
 export class ProgressStore {
@@ -59,13 +79,19 @@ export class ProgressStore {
     return {
       heroLevel: 1,
       heroXp: 0,
-      gold: 180,
+      gold: 140,
       gemDust: 25,
       skillPoints: 2,
       floor: 1,
       maxFloor: 1,
       totalKills: 0,
-      coliseumRank: 1,
+      autoCastSkills: false,
+      tournament: {
+        difficulty: 1,
+        currentRound: 1,
+        completions: 0,
+        roundElements: rollTournamentBracket(),
+      },
       inventory: [wFire, wWater, wWind, aTunic],
       gems: [starterGem],
       equipped: {
@@ -73,9 +99,10 @@ export class ProgressStore {
         armorUid: aTunic.uid,
         ringUid: null,
         amuletUid: null,
+        soulUid: null,
       },
       skills: {
-        root_awaken: 1, // Raiz já desperta para abrir os 3 ramos imediatamente!
+        root_awaken: 1,
         power: 0,
         crit_mastery: 0,
         multishot: 0,
@@ -83,8 +110,8 @@ export class ProgressStore {
         ult_fury: 0,
         arcane_surge: 0,
         vitality: 0,
-        shield: 0,
-        greed: 0,
+        gold_harvest: 0, // Mobs NÃO dão ouro até investir aqui!
+        chest_hunter: 0,
       },
       shopOffers: generateWeaponShopOffers(1),
     };
@@ -95,7 +122,7 @@ export class ProgressStore {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return this.createDefaultSave();
       const parsed = JSON.parse(raw) as PlayerSaveData;
-      if (!parsed || !Array.isArray(parsed.inventory) || !parsed.equipped?.weaponUid) {
+      if (!parsed || !Array.isArray(parsed.inventory) || !parsed.equipped?.weaponUid || !parsed.tournament) {
         return this.createDefaultSave();
       }
       if (!parsed.inventory.some((i) => i.uid === parsed.equipped.weaponUid)) {
@@ -120,6 +147,12 @@ export class ProgressStore {
     }
   }
 
+  public toggleAutoCast(): boolean {
+    this.data.autoCastSkills = !this.data.autoCastSkills;
+    this.emit();
+    return this.data.autoCastSkills;
+  }
+
   public getItem(uid: string | null): OwnedItem | null {
     if (!uid) return null;
     return this.data.inventory.find((i) => i.uid === uid) ?? null;
@@ -139,7 +172,7 @@ export class ProgressStore {
   public getEquippedItems(): OwnedItem[] {
     const out: OwnedItem[] = [];
     const eq = this.data.equipped;
-    [eq.weaponUid, eq.armorUid, eq.ringUid, eq.amuletUid].forEach((id) => {
+    [eq.weaponUid, eq.armorUid, eq.ringUid, eq.amuletUid, eq.soulUid].forEach((id) => {
       const it = this.getItem(id);
       if (it) out.push(it);
     });
@@ -152,7 +185,8 @@ export class ProgressStore {
       eq.weaponUid === uid ||
       eq.armorUid === uid ||
       eq.ringUid === uid ||
-      eq.amuletUid === uid
+      eq.amuletUid === uid ||
+      eq.soulUid === uid
     );
   }
 
@@ -173,6 +207,7 @@ export class ProgressStore {
     else if (item.slot === 'armor') this.data.equipped.armorUid = item.uid;
     else if (item.slot === 'ring') this.data.equipped.ringUid = item.uid;
     else if (item.slot === 'amulet') this.data.equipped.amuletUid = item.uid;
+    else if (item.slot === 'soul') this.data.equipped.soulUid = item.uid;
     this.emit();
     return true;
   }
@@ -202,7 +237,7 @@ export class ProgressStore {
     return { ok: true, gold: value };
   }
 
-  // === GEMAS ===
+  // === GEMAS & FUSÃO (3 IGUAIS -> PRÓXIMO TIER!) ===
 
   public socketGemIntoEquippedWeapon(gemUid: string): { ok: boolean; msg: string } {
     const weapon = this.getEquippedWeapon();
@@ -239,7 +274,48 @@ export class ProgressStore {
     return { ok: true, gem, msg: 'Nova Gema lapidada!' };
   }
 
-  // === ÁRVORE DE HABILIDADES DINÂMICA ===
+  /** Retorna grupos fundíveis (3+ gemas não-radiantes do mesmo tipo e tier) */
+  public getFusibleGemGroups(): { kind: GemKind; tier: 1 | 2; count: number }[] {
+    const map = new Map<string, { kind: GemKind; tier: 1 | 2; count: number }>();
+    for (const g of this.data.gems) {
+      if (g.tier >= 3) continue;
+      const key = `${g.kind}_${g.tier}`;
+      const cur = map.get(key) ?? { kind: g.kind, tier: g.tier as 1 | 2, count: 0 };
+      cur.count += 1;
+      map.set(key, cur);
+    }
+    return [...map.values()].filter((v) => v.count >= 3);
+  }
+
+  public fuseGems(kind: GemKind, tier: 1 | 2): { ok: boolean; newGem?: OwnedGem; msg: string } {
+    const matching = this.data.gems.filter((g) => g.kind === kind && g.tier === tier);
+    if (matching.length < 3) return { ok: false, msg: 'Precisa de 3 gemas iguais!' };
+
+    // Prioriza consumir gemas não encaixadas primeiro
+    matching.sort(
+      (a, b) =>
+        Number(!!this.isGemSocketedAnywhere(a.uid)) -
+        Number(!!this.isGemSocketedAnywhere(b.uid))
+    );
+    const consumed = matching.slice(0, 3);
+    const consumedIds = new Set(consumed.map((g) => g.uid));
+
+    // Remove de qualquer arma se alguma consumida estava encaixada
+    for (const it of this.data.inventory) {
+      if (it.slot === 'weapon' && it.socketedGemUids.some((id) => consumedIds.has(id))) {
+        it.socketedGemUids = it.socketedGemUids.filter((id) => !consumedIds.has(id));
+      }
+    }
+    this.data.gems = this.data.gems.filter((g) => !consumedIds.has(g.uid));
+
+    const nextTier = (tier + 1) as 2 | 3;
+    const fused = createGem(kind, nextTier);
+    this.data.gems.unshift(fused);
+    this.emit();
+    return { ok: true, newGem: fused, msg: `Fusão concluída! Gema T${nextTier} criada!` };
+  }
+
+  // === ÁRVORE DE HABILIDADES ===
 
   public isSkillUnlocked(skillId: SkillId): boolean {
     const node = getSkillNode(skillId);
@@ -303,39 +379,47 @@ export class ProgressStore {
     return { ok: true, item, msg: `Baú aberto: ${item.name}!` };
   }
 
-  // === PROGRESSÃO: OURO, XP, LEVEL UP & ANDARES ===
+  // === ECONOMIA PVE: SEM XP E OURO/BAÚS CONTROLADOS PELA ÁRVORE DE HABILIDADES ===
 
-  public addFarmReward(baseGold: number, baseXp: number): { gold: number; leveledUp: boolean; newLevel: number } {
-    const greedMult = 1 + (this.data.skills.greed ?? 0) * 0.18;
-    const gold = Math.max(1, Math.round(baseGold * greedMult));
-    const xp = Math.max(2, Math.round(baseXp * greedMult));
-
-    this.data.gold += gold;
-    this.data.heroXp += xp;
+  public recordPveMobKill(
+    goldBase: number,
+    isBoss: boolean
+  ): { goldEarned: number; chestDropped: { category: ChestCategory; item: OwnedItem } | null } {
     this.data.totalKills += 1;
 
-    let leveledUp = false;
-    while (this.data.heroXp >= getXpForNextLevel(this.data.heroLevel)) {
-      this.data.heroXp -= getXpForNextLevel(this.data.heroLevel);
-      this.data.heroLevel += 1;
-      this.data.skillPoints += 1;
-      leveledUp = true;
+    // 1. Ouro: mobs NÃO dão ouro se 'gold_harvest' === 0!
+    const goldLvl = this.data.skills.gold_harvest ?? 0;
+    let goldEarned = 0;
+    if (goldLvl > 0) {
+      // Escala progressiva controlada pela árvore
+      goldEarned = Math.max(1, Math.round(goldBase * (0.35 + goldLvl * 0.25)));
+      this.data.gold += goldEarned;
+    }
+
+    // 2. Drop de Baús (Chefes têm chance pequena base; Mobs só dropam baú se upar 'chest_hunter'!)
+    const hunterLvl = this.data.skills.chest_hunter ?? 0;
+    const chestChance = isBoss
+      ? Math.min(0.85, 0.25 + hunterLvl * 0.09)
+      : hunterLvl > 0
+      ? Math.min(0.18, 0.025 + hunterLvl * 0.02)
+      : 0;
+
+    let chestDropped: { category: ChestCategory; item: OwnedItem } | null = null;
+    if (Math.random() < chestChance) {
+      const category = rollChestCategoryFromDrop(this.data.floor, hunterLvl, isBoss);
+      const item = rollChestItem(category);
+      this.data.inventory.unshift(item);
+      chestDropped = { category, item };
     }
 
     this.save();
-    return { gold, leveledUp, newLevel: this.data.heroLevel };
+    if (chestDropped) this.emit();
+    return { goldEarned, chestDropped };
   }
 
   public addGemDust(amount: number): void {
     this.data.gemDust += amount;
     this.save();
-  }
-
-  public grantRandomMobDrop(): OwnedItem {
-    const it = rollMobDropItem(this.data.floor);
-    this.data.inventory.unshift(it);
-    this.emit();
-    return it;
   }
 
   public grantRandomGem(): OwnedGem {
@@ -345,18 +429,15 @@ export class ProgressStore {
     return g;
   }
 
-  public advanceInfiniteFloor(): { newFloor: number; droppedItem: OwnedItem | null; droppedGem: OwnedGem | null } {
+  public advanceInfiniteFloor(): { newFloor: number; droppedGem: OwnedGem | null } {
     this.data.floor += 1;
     if (this.data.floor > this.data.maxFloor) {
       this.data.maxFloor = this.data.floor;
-      this.data.skillPoints += 1;
     }
-    const droppedItem = Math.random() < 0.72 ? rollMobDropItem(this.data.floor) : null;
-    if (droppedItem) this.data.inventory.unshift(droppedItem);
     const droppedGem = Math.random() < 0.45 ? rollRandomGem(this.data.floor) : null;
     if (droppedGem) this.data.gems.unshift(droppedGem);
     this.emit();
-    return { newFloor: this.data.floor, droppedItem, droppedGem };
+    return { newFloor: this.data.floor, droppedGem };
   }
 
   public setFloor(targetFloor: number): void {
@@ -367,17 +448,131 @@ export class ProgressStore {
     }
   }
 
-  public recordColiseumVictory(ranked: boolean): { gold: number; gemDust: number; newRank: number } {
-    const gold = 85 + this.data.coliseumRank * 35;
-    const gemDust = 15 + this.data.coliseumRank * 4;
-    this.data.gold += gold;
-    this.data.gemDust += gemDust;
-    if (ranked) this.data.coliseumRank += 1;
-    this.emit();
-    return { gold, gemDust, newRank: this.data.coliseumRank };
+  // === TORNEIO DO COLISEU (ÚNICA FONTE DE XP + ALMA LENDÁRIA AO CONCLUIR!) ===
+
+  public getCurrentColiseumOpponentElement(): ElementId {
+    const t = this.data.tournament;
+    if (!t.roundElements || t.roundElements.length < COLISEUM_ROUNDS) {
+      t.roundElements = rollTournamentBracket();
+    }
+    return t.roundElements[(t.currentRound - 1) % COLISEUM_ROUNDS];
   }
 
-  // === CÁLCULO COMPLETO DA BUILD ===
+  public recordColiseumRoundVictory(): ColiseumRoundRewards {
+    const t = this.data.tournament;
+    const isBoss = t.currentRound >= COLISEUM_ROUNDS;
+    const diff = t.difficulty;
+
+    // XP exclusivo do Coliseu! (Escala por rodada e dificuldade)
+    const xpEarned = Math.round((42 + t.currentRound * 22) * (1 + (diff - 1) * 0.45) * (isBoss ? 1.8 : 1));
+    const goldEarned = Math.round((45 + t.currentRound * 24) * (1 + (diff - 1) * 0.5) * (isBoss ? 2.0 : 1));
+    const gemDustEarned = Math.round((8 + t.currentRound * 3) * (1 + (diff - 1) * 0.35));
+
+    this.data.gold += goldEarned;
+    this.data.gemDust += gemDustEarned;
+    this.data.heroXp += xpEarned;
+
+    let leveledUp = false;
+    while (this.data.heroXp >= getXpForNextLevel(this.data.heroLevel)) {
+      this.data.heroXp -= getXpForNextLevel(this.data.heroLevel);
+      this.data.heroLevel += 1;
+      this.data.skillPoints += 1;
+      leveledUp = true;
+    }
+
+    let tournamentCompleted = false;
+    let soulAwarded: OwnedItem | null = null;
+
+    if (isBoss) {
+      tournamentCompleted = true;
+      soulAwarded = createColiseumSoul(diff);
+      this.data.inventory.unshift(soulAwarded);
+      // Reseta torneio com dificuldade +1 e nova chave!
+      t.completions += 1;
+      t.difficulty += 1;
+      t.currentRound = 1;
+      t.roundElements = rollTournamentBracket();
+    } else {
+      t.currentRound += 1;
+    }
+
+    this.emit();
+    return {
+      xpEarned,
+      goldEarned,
+      gemDustEarned,
+      leveledUp,
+      newLevel: this.data.heroLevel,
+      tournamentCompleted,
+      soulAwarded,
+      nextDifficulty: t.difficulty,
+    };
+  }
+
+  public resetTournamentRound(): void {
+    this.data.tournament.currentRound = 1;
+    this.data.tournament.roundElements = rollTournamentBracket();
+    this.emit();
+  }
+
+  /**
+   * Gera o oponente do Torneio do Coliseu escalado de acordo com:
+   * 1) A Build e Habilidades atuais do jogador (desafio sempre dinâmico!)
+   * 2) A Rodada atual (1..5, com Boss Final na Rodada 5)
+   * 3) A Dificuldade do Torneio (I, II, III...)
+   */
+  public buildTournamentOpponent(): { name: string; isBoss: boolean; loadout: CombatLoadout } {
+    const t = this.data.tournament;
+    const p = this.computePlayerLoadout();
+    const elem = this.getCurrentColiseumOpponentElement();
+    const round = t.currentRound;
+    const diff = t.difficulty;
+    const isBoss = round >= COLISEUM_ROUNDS;
+
+    const roundNames = [
+      'Iniciado da Arena',
+      'Duelista Rúnico',
+      'Campeão Veterano',
+      'Guardião Semifinal',
+      'Lorde do Coliseu',
+    ];
+    const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][diff - 1] ?? `${diff}`;
+    const name = `${roundNames[round - 1]} ${roman}`;
+
+    // Fator de desafio adaptativo: Rodada 1 começa ~0.78x do poder da build e sobe até ~1.18x no Boss + bônus de dificuldade!
+    const roundMult = (0.76 + (round - 1) * 0.1 + (isBoss ? 0.08 : 0)) * (1 + (diff - 1) * 0.16);
+    const archetypes: ('cajado' | 'grimorio' | 'cetro' | 'reliquia')[] = [
+      'cajado',
+      'grimorio',
+      'cetro',
+      'reliquia',
+    ];
+
+    return {
+      name,
+      isBoss,
+      loadout: {
+        elementId: elem,
+        archetype: archetypes[(round + diff) % archetypes.length],
+        weaponName: isBoss ? `Relíquia do Lorde ${roman}` : `Arma de Torneio ${roman}`,
+        weaponRarity: isBoss ? 'lendario' : round >= 3 ? 'epico' : 'raro',
+        weaponUpgrade: Math.min(12, diff + round - 1),
+        bonusHp: Math.round(Math.max(10, p.bonusHp * roundMult) + (isBoss ? 55 * diff : 0)),
+        bonusShield: Math.round(Math.max(8, p.bonusShield * roundMult) + (isBoss ? 25 * diff : 0)),
+        damageMult: Number(Math.max(0.8, p.damageMult * (roundMult * 0.92)).toFixed(2)),
+        castSpeedMult: Number(Math.min(2.1, Math.max(0.85, p.castSpeedMult * (0.82 + round * 0.05))).toFixed(2)),
+        moveSpeedMult: Number(Math.min(1.4, 0.96 + round * 0.03).toFixed(2)),
+        ultChargeMult: Number(Math.min(1.9, 0.92 + round * 0.08).toFixed(2)),
+        lifesteal: isBoss ? 0.08 : 0,
+        extraProjectiles: isBoss && diff >= 2 ? 1 : 0,
+        critChance: Math.min(0.3, 0.04 + round * 0.02 + diff * 0.02),
+        mobGoldLevel: 0,
+        chestHunterLevel: 0,
+      },
+    };
+  }
+
+  // === CÁLCULO COMPLETO DA BUILD (ARMA +12 + GEMAS + ARMADURA + ANEL + AMULETO + ALMA + SKILLS) ===
 
   public computePlayerLoadout(): CombatLoadout {
     const weapon = this.getEquippedWeapon();
@@ -385,18 +580,18 @@ export class ProgressStore {
     const sk = this.data.skills;
     const lvlBonus = this.data.heroLevel - 1;
 
-    let bonusHp = lvlBonus * 14 + (sk.root_awaken ?? 0) * 20 + (sk.vitality ?? 0) * 42;
-    let bonusShield = (sk.shield ?? 0) * 24;
+    let bonusHp = lvlBonus * 16 + (sk.root_awaken ?? 0) * 20 + (sk.vitality ?? 0) * 42;
+    let bonusShield = (sk.vitality ?? 0) * 12 + (sk.ult_fury ?? 0) * 16;
     let damageMult =
       1.0 +
       lvlBonus * 0.03 +
       (sk.root_awaken ?? 0) * 0.06 +
-      (sk.power ?? 0) * 0.09 +
+      (sk.power ?? 0) * 0.08 +
       (sk.crit_mastery ?? 0) * 0.04;
-    let castSpeedMult = 1.0 + (sk.attack_speed ?? 0) * 0.07 + (sk.arcane_surge ?? 0) * 0.05;
+    let castSpeedMult = 1.0 + (sk.attack_speed ?? 0) * 0.06 + (sk.arcane_surge ?? 0) * 0.05;
     let moveSpeedMult = 1.0 + (sk.arcane_surge ?? 0) * 0.05;
-    let ultChargeMult = 1.0 + (sk.ult_fury ?? 0) * 0.11;
-    let lifesteal = (sk.arcane_surge ?? 0) * 0.05;
+    let ultChargeMult = 1.0 + (sk.ult_fury ?? 0) * 0.1;
+    let lifesteal = (sk.arcane_surge ?? 0) * 0.04;
     let extraProjectiles = sk.multishot ?? 0;
     let critChance = 0.05 + (sk.crit_mastery ?? 0) * 0.04;
 
@@ -429,6 +624,7 @@ export class ProgressStore {
 
     return {
       elementId: weapon.element ?? 'fogo',
+      archetype: weapon.archetype ?? 'cajado',
       weaponName: weapon.name,
       weaponRarity: weapon.rarity,
       weaponUpgrade: weapon.upgrade,
@@ -441,7 +637,8 @@ export class ProgressStore {
       lifesteal: Number(Math.min(0.45, lifesteal).toFixed(2)),
       extraProjectiles: Math.min(3, extraProjectiles),
       critChance: Number(Math.min(0.7, critChance).toFixed(2)),
-      goldMult: Number((1 + (sk.greed ?? 0) * 0.18).toFixed(2)),
+      mobGoldLevel: sk.gold_harvest ?? 0,
+      chestHunterLevel: sk.chest_hunter ?? 0,
     };
   }
 
@@ -469,48 +666,9 @@ export class ProgressStore {
         if (eq !== 0) return eq;
         const r = rank[b.rarity] - rank[a.rarity];
         if (r !== 0) return r;
+        const t = (b.soulTier ?? 0) - (a.soulTier ?? 0);
+        if (t !== 0) return t;
         return b.upgrade - a.upgrade;
       });
-  }
-
-  public buildColiseumGladiator(elementId: ElementId, ranked: boolean): CombatLoadout {
-    const p = this.computePlayerLoadout();
-    const rank = this.data.coliseumRank;
-    if (!ranked) {
-      return {
-        elementId,
-        weaponName: 'Gladiador Livre',
-        weaponRarity: p.weaponRarity,
-        weaponUpgrade: p.weaponUpgrade,
-        bonusHp: Math.round(p.bonusHp * 0.95),
-        bonusShield: Math.round(p.bonusShield * 0.9),
-        damageMult: Number(Math.max(0.95, p.damageMult * 0.95).toFixed(2)),
-        castSpeedMult: Number(Math.max(0.95, p.castSpeedMult * 0.95).toFixed(2)),
-        moveSpeedMult: 1.02,
-        ultChargeMult: 1.0,
-        lifesteal: p.lifesteal * 0.4,
-        extraProjectiles: p.extraProjectiles > 0 ? 1 : 0,
-        critChance: 0.08,
-        goldMult: 1,
-      };
-    }
-
-    const scale = 1 + (rank - 1) * 0.22;
-    return {
-      elementId,
-      weaponName: `Campeão Rank ${rank}`,
-      weaponRarity: rank >= 6 ? 'lendario' : rank >= 4 ? 'epico' : rank >= 2 ? 'raro' : 'comum',
-      weaponUpgrade: Math.min(12, rank),
-      bonusHp: Math.round(20 + (rank - 1) * 58),
-      bonusShield: Math.round(10 + (rank - 1) * 20),
-      damageMult: Number((0.92 * scale).toFixed(2)),
-      castSpeedMult: Number(Math.min(1.85, 0.95 + (rank - 1) * 0.08).toFixed(2)),
-      moveSpeedMult: Number(Math.min(1.3, 0.98 + (rank - 1) * 0.03).toFixed(2)),
-      ultChargeMult: Number(Math.min(1.7, 1.0 + (rank - 1) * 0.07).toFixed(2)),
-      lifesteal: rank >= 4 ? 0.08 : 0,
-      extraProjectiles: rank >= 5 ? 1 : 0,
-      critChance: Math.min(0.25, 0.05 + rank * 0.02),
-      goldMult: 1,
-    };
   }
 }

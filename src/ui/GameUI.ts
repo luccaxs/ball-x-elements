@@ -1,4 +1,4 @@
-import { ELEMENT_LIST, getElement } from '../core/ElementData';
+import { getElement } from '../core/ElementData';
 import { GameEngine } from '../core/GameEngine';
 import {
   CHEST_CATALOG,
@@ -15,11 +15,16 @@ import {
   RARITY_META,
   SKILL_TREE,
 } from '../core/ItemDatabase';
-import { GEM_CRAFT_COST, getXpForNextLevel, ProgressStore } from '../core/ProgressStore';
+import {
+  COLISEUM_ROUNDS,
+  GEM_CRAFT_COST,
+  getXpForNextLevel,
+  ProgressStore,
+} from '../core/ProgressStore';
 import {
   ChestCategory,
-  ElementId,
   EquipSlot,
+  GemKind,
   OwnedItem,
   Side,
   SkillId,
@@ -40,9 +45,8 @@ export class GameUI {
   private openDrawer: DrawerKind = null;
   private buildSlotFilter: EquipSlot = 'weapon';
   private selectedItemUid: string | null = null;
-  private selectedSkillId: SkillId = 'power';
+  private selectedSkillId: SkillId = 'gold_harvest';
   private shopSubTab: 'chests' | 'weapons' = 'chests';
-  private coliseumRivalElem: ElementId = 'raio';
 
   private rafId: number | null = null;
   private lastTs = 0;
@@ -58,13 +62,14 @@ export class GameUI {
         this.showToast(`Mina: +${dust} frag. e +${gems} gema(s)`);
         if (this.openDrawer) this.renderDrawer();
       },
-      onColiseumFinish: (winner, ranked) => {
-        window.setTimeout(() => this.showColiseumResultModal(winner, ranked), 780);
+      onColiseumFinish: (winner) => {
+        window.setTimeout(() => this.showColiseumResultModal(winner), 780);
       },
     });
 
     this.store.onChange(() => {
       this.syncTopHud();
+      this.renderSkillHotbar();
       if (this.openDrawer) this.renderDrawer();
     });
 
@@ -72,6 +77,7 @@ export class GameUI {
     this.startLoop();
     mountBootSequence(this.shell, this.audio, () => {
       this.syncTopHud();
+      this.renderSkillHotbar();
     });
   }
 
@@ -108,9 +114,9 @@ export class GameUI {
             <div class="hud-right-col">
               <div class="page-plaque df-frame" id="hud-stage-plaque">ANDAR 1</div>
               <div class="hud-sub-tools">
-                <span class="res-badge" id="hud-gold">🪙 0</span>
-                <span class="res-badge gem" id="hud-dust">💎 0</span>
-                <span class="res-badge sp" id="hud-sp">⭐ 0</span>
+                <span class="res-badge" id="hud-gold">🪙0</span>
+                <span class="res-badge gem" id="hud-dust">💎0</span>
+                <span class="res-badge sp" id="hud-sp">⭐0</span>
                 <button class="tiny-tool" id="btn-speed">1x</button>
                 <button class="tiny-tool" id="btn-mute">🔊</button>
                 <button class="tiny-tool hidden" id="btn-exit-mode" style="color:#d94646;border-color:#8e2323">↩</button>
@@ -124,6 +130,9 @@ export class GameUI {
         <div class="arena-stage">
           <canvas id="live-canvas"></canvas>
         </div>
+
+        <!-- BARRA DE 3 HABILIDADES ATIVAS DA ARMA + AUTO CAST -->
+        <div class="skill-hotbar" id="skill-hotbar"></div>
 
         <div class="drawer-sheet hidden" id="drawer-sheet">
           <div class="drawer-header">
@@ -199,7 +208,80 @@ export class GameUI {
       });
     });
 
+    this.renderSkillHotbar();
     this.syncTopHud();
+  }
+
+  // === BARRA DE 3 HABILIDADES ATIVAS + BOTÃO AUTO ===
+
+  private renderSkillHotbar(): void {
+    const bar = document.getElementById('skill-hotbar');
+    if (!bar) return;
+
+    const skills = this.engine.getActiveSkills();
+    const autoOn = this.store.data.autoCastSkills;
+
+    bar.innerHTML = `
+      ${skills
+        .map(
+          (sk, idx) => `
+            <button class="active-skill-btn ready" id="sk-btn-${idx}" data-cast-skill="${idx}" title="${sk.name}: ${sk.description}">
+              <div class="skill-cd-mask" id="sk-mask-${idx}" style="height:0%"></div>
+              <span class="skill-btn-ico">${sk.icon}</span>
+              <div class="skill-btn-meta">
+                <span class="skill-btn-name">${sk.shortName}</span>
+                <span class="skill-btn-cd" id="sk-cd-${idx}">PRONTO</span>
+              </div>
+            </button>
+          `
+        )
+        .join('')}
+      <button class="auto-cast-btn ${autoOn ? 'on' : ''}" id="btn-auto-cast" title="Ligar/Desligar Auto-Cast das 3 habilidades">
+        <span>${autoOn ? '✦' : '◇'}</span>
+        <span>AUTO</span>
+      </button>
+    `;
+
+    bar.querySelectorAll<HTMLButtonElement>('[data-cast-skill]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = Number(btn.dataset.castSkill) as 0 | 1 | 2;
+        this.engine.triggerActiveSkill(slot);
+        this.syncSkillCooldowns();
+      });
+    });
+
+    bar.querySelector('#btn-auto-cast')?.addEventListener('click', () => {
+      const active = this.store.toggleAutoCast();
+      this.audio.unlock();
+      this.audio.playClick();
+      this.showToast(active ? 'Auto-Cast ATIVADO' : 'Auto-Cast DESATIVADO');
+    });
+
+    this.syncSkillCooldowns();
+  }
+
+  private syncSkillCooldowns(): void {
+    const skills = this.engine.getActiveSkills();
+    for (let i = 0; i < 3; i++) {
+      const rem = this.engine.skillCooldowns[i];
+      const max = skills[i].cooldown;
+      const btn = document.getElementById(`sk-btn-${i}`);
+      const mask = document.getElementById(`sk-mask-${i}`);
+      const cdTxt = document.getElementById(`sk-cd-${i}`);
+      if (!btn || !mask || !cdTxt) continue;
+
+      if (rem > 0.05) {
+        btn.classList.remove('ready');
+        btn.classList.add('on-cd');
+        mask.style.height = `${Math.min(100, Math.round((rem / max) * 100))}%`;
+        cdTxt.textContent = `${rem.toFixed(1)}s`;
+      } else {
+        btn.classList.add('ready');
+        btn.classList.remove('on-cd');
+        mask.style.height = '0%';
+        cdTxt.textContent = 'PRONTO';
+      }
+    }
   }
 
   private toggleDrawer(kind: DrawerKind): void {
@@ -230,7 +312,7 @@ export class GameUI {
     this.toastTimer = window.setTimeout(() => el.remove(), 2200);
   }
 
-  // === SINCRONIZAÇÃO DO TOP HUD DARK FANTASY ===
+  // === TOP HUD SYNC ===
 
   private syncTopHud(): void {
     const d = this.store.data;
@@ -264,7 +346,8 @@ export class GameUI {
     const exitBtn = document.getElementById('btn-exit-mode');
     if (plaque) {
       if (this.engine.mode === 'coliseum') {
-        plaque.textContent = `COLISEU R${d.coliseumRank}`;
+        const t = d.tournament;
+        plaque.textContent = `COLISEU D${t.difficulty} · ${t.currentRound}/${COLISEUM_ROUNDS}`;
       } else if (this.engine.mode === 'gem_mine') {
         plaque.textContent = `MINA · ${Math.ceil(Math.max(0, this.engine.gemMineTimer))}s`;
       } else {
@@ -273,7 +356,6 @@ export class GameUI {
     }
     if (exitBtn) exitBtn.classList.toggle('hidden', this.engine.mode === 'farm');
 
-    // Badge verde em SKILLS se tiver ponto livre
     const skDock = document.getElementById('dock-skills');
     if (skDock) {
       const hasDot = skDock.querySelector('.dock-dot');
@@ -286,7 +368,6 @@ export class GameUI {
       }
     }
 
-    // Faixa inferior do Top HUD (arma + progresso de ondas OU rival do Coliseu)
     const meta = document.getElementById('hud-meta-strip');
     if (!meta) return;
 
@@ -296,8 +377,8 @@ export class GameUI {
       meta.innerHTML = `
         <span style="color:${pal.light}">${p1.loadout.weaponName} +${p1.loadout.weaponUpgrade} (${p1.hp})</span>
         <div style="display:flex;align-items:center;gap:5px">
-          <span style="color:#d94646">Rival ${p2.element.shortName} (${p2.hp})</span>
-          <div style="width:58px;height:6px;background:#0d0b0b;border:1px solid #4c3f30">
+          <span style="color:${this.engine.coliseumIsBoss ? '#dfbe82' : '#d94646'}">${this.engine.coliseumIsBoss ? '👑 ' : ''}${this.engine.coliseumOpponentName} (${p2.hp})</span>
+          <div style="width:52px;height:6px;background:#0d0b0b;border:1px solid #4c3f30">
             <div style="height:100%;width:${p2Pct}%;background:#d94646"></div>
           </div>
         </div>
@@ -305,10 +386,7 @@ export class GameUI {
     } else {
       const w = this.engine.waveInFloor;
       const pips = [1, 2, 3, 4]
-        .map(
-          (n) =>
-            `<span class="wave-pip ${n === 4 ? 'boss' : ''} ${w >= n ? 'done' : ''}"></span>`
-        )
+        .map((n) => `<span class="wave-pip ${n === 4 ? 'boss' : ''} ${w >= n ? 'done' : ''}"></span>`)
         .join('');
       meta.innerHTML = `
         <span style="color:${pal.light}">${p1.loadout.weaponName} +${p1.loadout.weaponUpgrade} · ⚡${this.store.getBuildPower()}</span>
@@ -320,7 +398,7 @@ export class GameUI {
     }
   }
 
-  // === DESPACHO DAS 6 GAVETAS ===
+  // === GAVETAS ===
 
   private renderDrawer(): void {
     const titleEl = document.getElementById('drawer-title')!;
@@ -330,10 +408,10 @@ export class GameUI {
       titleEl.textContent = '📜 STATUS & EQUIPAMENTOS';
       this.renderStatusDrawer(body);
     } else if (this.openDrawer === 'build') {
-      titleEl.textContent = '⚔️ ARSENAL & FORJA (+12)';
+      titleEl.textContent = '⚔️ ARSENAL, ALMAS & FORJA (+12)';
       this.renderBuildDrawer(body);
     } else if (this.openDrawer === 'gems') {
-      titleEl.textContent = '💎 GEMAS & MINA CRISTALINA';
+      titleEl.textContent = '💎 GEMAS, FUSÃO & MINA';
       this.renderGemsDrawer(body);
     } else if (this.openDrawer === 'skills') {
       titleEl.textContent = '🌿 ÁRVORE DE HABILIDADES';
@@ -342,12 +420,12 @@ export class GameUI {
       titleEl.textContent = '🏛️ MERCADOR & BAÚS';
       this.renderShopDrawer(body);
     } else if (this.openDrawer === 'coliseum') {
-      titleEl.textContent = '👑 COLISEU 1x1';
+      titleEl.textContent = '👑 TORNEIO DO COLISEU';
       this.renderColiseumDrawer(body);
     }
   }
 
-  // --- GAVETA 1: ABA STATUS (PAPERDOLL EM CRUZ + FICHA COMPLETA) ---
+  // --- GAVETA 1: STATUS (CRUZ + 5º SLOT ALMA + SKILLS DA ARMA + FICHA) ---
 
   private renderStatusDrawer(body: HTMLElement): void {
     const d = this.store.data;
@@ -359,11 +437,12 @@ export class GameUI {
     const aItem = this.store.getItem(eq.armorUid);
     const rItem = this.store.getItem(eq.ringUid);
     const mItem = this.store.getItem(eq.amuletUid);
+    const sItem = this.store.getItem(eq.soulUid);
 
     const renderSlot = (slot: EquipSlot, label: string, item: OwnedItem | null, emptyIco: string) => {
       const col = item ? RARITY_META[item.rarity].color : '#4c3f30';
       return `
-        <button class="pd-slot df-frame" style="border-color:${col}" data-jump-slot="${slot}" title="Trocar ${label}">
+        <button class="pd-slot df-frame" style="border-color:${col}" data-jump-slot="${slot}" title="Abrir ${label}">
           <span class="pd-slot-ico">${item ? item.icon : emptyIco}</span>
           <span class="pd-slot-lvl" style="color:${col}">${item ? `+${item.upgrade}` : '—'}</span>
           <span class="pd-slot-lbl">${label}</span>
@@ -384,6 +463,7 @@ export class GameUI {
       }
     }
 
+    const activeSkills = this.engine.getActiveSkills();
     const nextXp = getXpForNextLevel(d.heroLevel);
 
     body.innerHTML = `
@@ -394,15 +474,14 @@ export class GameUI {
           <div>XP ${d.heroXp}/${nextXp}</div>
           <div>Poder <strong style="color:#7cc5f5">⚡${this.store.getBuildPower()}</strong></div>
           <div style="margin-top:4px;color:${el.palette.light}">${el.name}</div>
-          <div style="font-size:7px;color:#9e9384">${el.spellName}</div>
+          <div style="font-size:7px;color:#9e9384">${l.archetype.toUpperCase()}</div>
         </div>
 
-        <!-- Cruz de Equipamentos estilo Dark Fantasy Pack -->
         <div>
           <div class="cross-grid">
             <div></div>
             ${renderSlot('armor', 'ARMAD.', aItem, '🛡️')}
-            <div></div>
+            ${renderSlot('soul', 'ALMA', sItem, '👻')}
             ${renderSlot('weapon', 'ARMA', wItem, '🪄')}
             <div class="pd-slot df-frame center-orb">
               <div class="portrait-orb" style="width:26px;height:26px;background:radial-gradient(circle at 32% 30%,${el.palette.highlight},${el.palette.mid} 55%,${el.palette.dark})"></div>
@@ -419,8 +498,8 @@ export class GameUI {
           <div class="df-serif" style="font-size:9px;color:#e8cfa0;font-weight:700">Progresso</div>
           <div>Andar <strong>${d.floor}</strong></div>
           <div>Máx <strong>A${d.maxFloor}</strong></div>
-          <div>Coliseu <strong>R${d.coliseumRank}</strong></div>
-          <div>Abates <strong>${d.totalKills}</strong></div>
+          <div>Coliseu <strong>D${d.tournament.difficulty}</strong></div>
+          <div>Almas <strong>${d.tournament.completions}</strong></div>
           ${
             d.maxFloor > 1
               ? `<div style="display:flex;justify-content:flex-end;gap:3px;margin-top:4px">
@@ -432,7 +511,20 @@ export class GameUI {
         </div>
       </div>
 
-      <div class="df-rule"></div>
+      <div class="df-frame" style="padding:6px 8px">
+        <div style="font-size:7.5px;color:#dfbe82;margin-bottom:4px">HABILIDADES ATIVAS DA ARMA ATUAL:</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;font-size:7.5px">
+          ${activeSkills
+            .map(
+              (s) =>
+                `<div style="background:#141111;border:1px solid #3c3228;padding:4px;text-align:center">
+                  <div>${s.icon} <strong style="color:${s.color}">${s.shortName}</strong></div>
+                  <div style="color:#9e9384;font-size:7px">CD ${s.cooldown}s</div>
+                </div>`
+            )
+            .join('')}
+        </div>
+      </div>
 
       <div class="df-frame stats-ledger">
         <div class="ledger-row"><span>HP Máximo</span><strong>${el.maxHp + l.bonusHp}</strong></div>
@@ -443,12 +535,8 @@ export class GameUI {
         <div class="ledger-row"><span>Chance Crítica</span><strong>${Math.round(l.critChance * 100)}%</strong></div>
         <div class="ledger-row"><span>Roubo de Vida</span><strong>${Math.round(l.lifesteal * 100)}%</strong></div>
         <div class="ledger-row"><span>Carga Supremo</span><strong>${Math.round(l.ultChargeMult * 100)}%</strong></div>
-        <div class="ledger-row"><span>Vel. Arena</span><strong>${Math.round(l.moveSpeedMult * 100)}%</strong></div>
-        <div class="ledger-row"><span>Bônus Farm</span><strong>${Math.round(l.goldMult * 100)}%</strong></div>
-      </div>
-
-      <div style="font-size:8px;color:#9e9384;text-align:center">
-        Toque em qualquer slot da cruz acima para trocar ou forjar o equipamento.
+        <div class="ledger-row"><span>Ouro PvE</span><strong>${l.mobGoldLevel > 0 ? `Nv.${l.mobGoldLevel}` : 'Bloq.'}</strong></div>
+        <div class="ledger-row"><span>Baús PvE</span><strong>${l.chestHunterLevel > 0 ? `Nv.${l.chestHunterLevel}` : 'Só Chefe'}</strong></div>
       </div>
     `;
 
@@ -479,15 +567,16 @@ export class GameUI {
     });
   }
 
-  // --- GAVETA 2: BUILD (ARMAS +12 & INVENTÁRIO) ---
+  // --- GAVETA 2: BUILD (5 SLOTS: ARMA, ARMADURA, ANEL, AMULETO, ALMA!) ---
 
   private renderBuildDrawer(body: HTMLElement): void {
     const eq = this.store.data.equipped;
     const slots: { slot: EquipSlot; lbl: string; item: OwnedItem | null; defIcon: string }[] = [
       { slot: 'weapon', lbl: 'ARMA', item: this.store.getItem(eq.weaponUid), defIcon: '🪄' },
-      { slot: 'armor', lbl: 'ARMADURA', item: this.store.getItem(eq.armorUid), defIcon: '🛡️' },
+      { slot: 'armor', lbl: 'ARMAD.', item: this.store.getItem(eq.armorUid), defIcon: '🛡️' },
       { slot: 'ring', lbl: 'ANEL', item: this.store.getItem(eq.ringUid), defIcon: '💍' },
-      { slot: 'amulet', lbl: 'AMULETO', item: this.store.getItem(eq.amuletUid), defIcon: '📿' },
+      { slot: 'amulet', lbl: 'AMUL.', item: this.store.getItem(eq.amuletUid), defIcon: '📿' },
+      { slot: 'soul', lbl: 'ALMA', item: this.store.getItem(eq.soulUid), defIcon: '👻' },
     ];
 
     const items = this.store.getItemsBySlot(this.buildSlotFilter);
@@ -497,20 +586,25 @@ export class GameUI {
       this.selectedItemUid = sel?.uid ?? null;
     }
 
+    const emptyHint =
+      this.buildSlotFilter === 'soul'
+        ? 'Nenhuma Alma Lendária ainda! Conclua as 5 rodadas do Torneio do Coliseu para conquistar sua 1ª Alma.'
+        : 'Sem itens neste slot. Abra Baús no Mercador ou evolua Caçador de Baús na Árvore!';
+
     const inspectorHtml = sel
       ? this.buildItemInspectorHtml(sel)
-      : `<div class="df-frame inspector"><div class="inspector-desc">Sem itens neste slot. Abra Baús no Mercador ou derrote Chefes!</div></div>`;
+      : `<div class="df-frame inspector"><div class="inspector-desc">${emptyHint}</div></div>`;
 
     body.innerHTML = `
-      <div class="slots-4">
+      <div class="slots-5">
         ${slots
           .map((s) => {
             const col = s.item ? RARITY_META[s.item.rarity].color : '#4c3f30';
             return `
               <button class="df-frame slot-tile ${this.buildSlotFilter === s.slot ? 'active' : ''}" style="border-color:${col}" data-b-slot="${s.slot}">
-                <span style="font-size:15px">${s.item ? s.item.icon : s.defIcon}</span>
-                <span style="font-size:7px;color:#9e9384">${s.lbl}</span>
-                <span style="font-size:7px;color:${col}">${s.item ? `+${s.item.upgrade}` : 'Vazio'}</span>
+                <span style="font-size:14px">${s.item ? s.item.icon : s.defIcon}</span>
+                <span style="font-size:6.5px;color:#9e9384">${s.lbl}</span>
+                <span style="font-size:7px;color:${col}">${s.item ? `+${s.item.upgrade}` : '—'}</span>
               </button>
             `;
           })
@@ -528,6 +622,8 @@ export class GameUI {
             const isSel = sel?.uid === it.uid;
             const sub = it.element
               ? `<span style="color:${getElement(it.element).palette.light}">${getElement(it.element).shortName}</span> · +${it.upgrade}`
+              : it.soulTier
+              ? `Coliseu D${it.soulTier} · +${it.upgrade}`
               : `${rar.label} · +${it.upgrade}`;
             return `
               <button class="df-frame item-card ${isSel ? 'sel' : ''}" style="border-color:${rar.color}" data-b-item="${it.uid}">
@@ -566,11 +662,12 @@ export class GameUI {
       const it = this.store.getItem(this.selectedItemUid);
       this.store.equipItem(this.selectedItemUid);
       this.engine.syncLiveBuild();
+      this.renderSkillHotbar();
       this.audio.playHeal();
       this.showToast(
         it?.element
-          ? `Elemento ativo: ${getElement(it.element).name.toUpperCase()}`
-          : 'Equipamento ativado'
+          ? `Elemento e Skills atualizados: ${getElement(it.element).name.toUpperCase()}`
+          : `${it?.name ?? 'Item'} equipado!`
       );
     });
 
@@ -612,8 +709,10 @@ export class GameUI {
     if (st.critChance) parts.push(`+${Math.round(st.critChance * 100)}% Crit`);
     if (st.extraProjectiles) parts.push(`+${st.extraProjectiles} Proj`);
 
-    const elemLine = it.element
-      ? `Elemento: <strong style="color:${getElement(it.element).palette.light}">${getElement(it.element).name}</strong> · Gemas: ${it.socketedGemUids.length}/${it.gemSlots}<br/>`
+    const subLine = it.element
+      ? `Elemento: <strong style="color:${getElement(it.element).palette.light}">${getElement(it.element).name}</strong> (${it.archetype}) · Gemas: ${it.socketedGemUids.length}/${it.gemSlots}<br/>`
+      : it.slot === 'soul'
+      ? `<strong style="color:#dfbe82">Relíquia Exclusiva do Coliseu (Dificuldade ${it.soulTier})</strong><br/>`
       : '';
 
     return `
@@ -622,23 +721,24 @@ export class GameUI {
           <span class="df-serif" style="color:${rar.color}">${it.icon} ${it.name} +${it.upgrade}/${MAX_WEAPON_UPGRADE}</span>
           <span style="font-size:8px;color:${rar.color}">${rar.label.toUpperCase()}</span>
         </div>
-        <div class="inspector-desc">${elemLine}${parts.join(' · ')}</div>
+        <div class="inspector-desc">${subLine}${parts.join(' · ')}</div>
         <div class="inspector-btns">
           ${!isEq ? `<button class="df-btn small emerald" id="btn-b-equip">EQUIPAR</button>` : `<button class="df-btn small" disabled>EQUIPADO</button>`}
           <button class="df-btn small gold" id="btn-b-upg" ${it.upgrade >= MAX_WEAPON_UPGRADE || this.store.data.gold < upgCost ? 'disabled' : ''}>
             FORJAR +1 (${upgCost}🪙)
           </button>
-          ${!isEq ? `<button class="df-btn small crimson" id="btn-b-sell">+${sellVal}🪙</button>` : ''}
+          ${!isEq && it.slot !== 'soul' ? `<button class="df-btn small crimson" id="btn-b-sell">+${sellVal}🪙</button>` : ''}
         </div>
       </div>
     `;
   }
 
-  // --- GAVETA 3: GEMAS ---
+  // --- GAVETA 3: GEMAS + FUSÃO (3 -> PRÓXIMO TIER) + MINA ---
 
   private renderGemsDrawer(body: HTMLElement): void {
     const weapon = this.store.getEquippedWeapon();
     const rar = RARITY_META[weapon.rarity];
+    const fusibles = this.store.getFusibleGemGroups();
 
     const socketsHtml: string[] = [];
     for (let i = 0; i < weapon.gemSlots; i++) {
@@ -663,6 +763,24 @@ export class GameUI {
       }
     }
 
+    const fusionHtml =
+      fusibles.length > 0
+        ? `
+          <div class="df-frame row-card" style="border-color:#dfbe82">
+            <div class="row-left">
+              <span style="font-size:18px">⚗️</span>
+              <div>
+                <div class="row-title">Fusão de Gemas Disponível!</div>
+                <div class="row-sub">Combine 3 gemas iguais para evoluir o Tier</div>
+              </div>
+            </div>
+            <button class="df-btn small gold" data-fuse-kind="${fusibles[0].kind}" data-fuse-tier="${fusibles[0].tier}">
+              3x ${GEM_CATALOG[fusibles[0].kind].icon} → T${fusibles[0].tier + 1}
+            </button>
+          </div>
+        `
+        : '';
+
     const gemsGridHtml = this.store.data.gems
       .map((g) => {
         const gm = GEM_CATALOG[g.kind];
@@ -686,7 +804,7 @@ export class GameUI {
           <span style="font-size:19px">⛏️</span>
           <div>
             <div class="row-title">Mina Cristalina (20s)</div>
-            <div class="row-sub">Farme Geodos para 💎 Fragmentos e Gemas!</div>
+            <div class="row-sub">Farme Geodos para 💎 Fragmentos e Gemas</div>
           </div>
         </div>
         <button class="df-btn small royal" id="btn-start-mine" ${this.engine.mode === 'gem_mine' ? 'disabled' : ''}>
@@ -699,13 +817,15 @@ export class GameUI {
           <span style="font-size:18px">✨</span>
           <div>
             <div class="row-title">Lapidar Gema</div>
-            <div class="row-sub">Fragmentos disponíveis: 💎 ${this.store.data.gemDust}</div>
+            <div class="row-sub">Fragmentos: 💎 ${this.store.data.gemDust} · 3 iguais fundem p/ T2/T3</div>
           </div>
         </div>
         <button class="df-btn small gold" id="btn-craft-gem" ${this.store.data.gemDust < GEM_CRAFT_COST ? 'disabled' : ''}>
           💎 ${GEM_CRAFT_COST}
         </button>
       </div>
+
+      ${fusionHtml}
 
       <div style="font-size:8px;color:${rar.color}">Slots em ${weapon.icon} ${weapon.name} (${weapon.socketedGemUids.length}/${weapon.gemSlots})</div>
       <div class="gem-sockets-row">${socketsHtml.join('')}</div>
@@ -724,6 +844,20 @@ export class GameUI {
       const res = this.store.craftGem();
       this.audio.playHeal();
       this.showToast(res.msg);
+    });
+
+    body.querySelectorAll<HTMLButtonElement>('[data-fuse-kind]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const res = this.store.fuseGems(
+          b.dataset.fuseKind as GemKind,
+          Number(b.dataset.fuseTier) as 1 | 2
+        );
+        if (res.ok) {
+          this.engine.syncLiveBuild();
+          this.audio.playUltimate();
+        }
+        this.showToast(res.msg);
+      });
     });
 
     body.querySelectorAll<HTMLButtonElement>('[data-unsocket]').forEach((b) => {
@@ -746,7 +880,7 @@ export class GameUI {
     });
   }
 
-  // --- GAVETA 4: ÁRVORE DE HABILIDADES DINÂMICA EM GRAFO SVG ---
+  // --- GAVETA 4: ÁRVORE DE HABILIDADES DINÂMICA ---
 
   private renderSkillsDrawer(body: HTMLElement): void {
     const sp = this.store.data.skillPoints;
@@ -759,7 +893,6 @@ export class GameUI {
     const useFreeSp = sp > 0 && selected.id !== 'multishot' && !selMaxed && selUnlocked;
     const canBuy = selUnlocked && !selMaxed && (useFreeSp || gold >= selCost);
 
-    // Linhas SVG conectando nós pais -> filhos
     const linesSvg = SKILL_TREE.filter((n) => n.requires)
       .map((n) => {
         const parent = getSkillNode(n.requires!.id);
@@ -799,14 +932,14 @@ export class GameUI {
 
     body.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;font-size:8px">
-        <span style="color:#72db8e">⭐ Pontos Grátis: <strong>${sp}</strong></span>
-        <span style="color:#9e9384">Toque nos nós da Árvore para evoluir</span>
+        <span style="color:#72db8e">⭐ Pontos (do Coliseu): <strong>${sp}</strong></span>
+        <span style="color:#9e9384">Ouro e Baús PvE vêm da Árvore!</span>
       </div>
 
       <div class="branch-labels">
         <span style="color:#df4b4b">DESTRUIÇÃO</span>
         <span style="color:#4990e2">ARCANO</span>
-        <span style="color:#56c473">BASTIÃO</span>
+        <span style="color:#56c473">BASTIÃO / FARM</span>
       </div>
 
       <div class="df-frame skill-graph-wrap">
@@ -827,7 +960,7 @@ export class GameUI {
               : !selUnlocked
               ? 'BLOQUEADO'
               : useFreeSp
-              ? '⭐ EVOLUIR GRÁTIS (+1)'
+              ? '⭐ EVOLUIR COM PONTO (+1)'
               : `EVOLUIR (${selCost}🪙)`
           }
         </button>
@@ -956,68 +1089,91 @@ export class GameUI {
     });
   }
 
-  // --- GAVETA 6: COLISEU 1x1 ---
+  // --- GAVETA 6: TORNEIO DO COLISEU (5 RODADAS + BOSS + XP + ALMA LENDÁRIA!) ---
 
   private renderColiseumDrawer(body: HTMLElement): void {
-    const rank = this.store.data.coliseumRank;
-    const rankedElem = ELEMENT_LIST[(rank - 1) % ELEMENT_LIST.length];
+    const t = this.store.data.tournament;
+    const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][t.difficulty - 1] ?? `${t.difficulty}`;
+    const opp = this.store.buildTournamentOpponent();
+    const oppEl = getElement(opp.loadout.elementId);
     const pLoadout = this.store.computePlayerLoadout();
     const pEl = getElement(pLoadout.elementId);
+
+    const estXp = Math.round(
+      (42 + t.currentRound * 22) * (1 + (t.difficulty - 1) * 0.45) * (opp.isBoss ? 1.8 : 1)
+    );
+    const estGold = Math.round(
+      (45 + t.currentRound * 24) * (1 + (t.difficulty - 1) * 0.5) * (opp.isBoss ? 2.0 : 1)
+    );
+
+    const bracketHtml = t.roundElements
+      .map((elId, idx) => {
+        const rNum = idx + 1;
+        const e = getElement(elId);
+        const done = rNum < t.currentRound;
+        const current = rNum === t.currentRound;
+        const isBoss = rNum === COLISEUM_ROUNDS;
+        return `
+          <div class="df-frame bracket-node ${done ? 'done' : ''} ${current ? 'current' : ''} ${isBoss ? 'boss-round' : ''}">
+            <div style="font-size:8px;color:${isBoss ? '#dfbe82' : '#cfc6b8'}">${isBoss ? '👑 BOSS' : `R${rNum}`}</div>
+            <div class="swatch" style="background:linear-gradient(135deg,${e.palette.light},${e.palette.mid})"></div>
+            <div style="font-size:6.5px;color:${done ? '#56c473' : e.palette.light}">${done ? '✓' : e.shortName}</div>
+          </div>
+        `;
+      })
+      .join('');
 
     body.innerHTML = `
       <div class="df-frame row-card" style="border-color:#c8ab78">
         <div class="row-left">
-          <span style="font-size:21px">👑</span>
+          <span style="font-size:22px">🏛️</span>
           <div>
-            <div class="row-title">Coliseu Ranqueado · Rank ${rank}</div>
-            <div class="row-sub">Campeão: ${rankedElem.name} · 🪙${85 + rank * 35} + 💎${15 + rank * 4}</div>
+            <div class="row-title">Torneio do Coliseu · Dificuldade ${roman}</div>
+            <div class="row-sub">Fonte exclusiva de <strong>XP</strong> e <strong>Almas Lendárias</strong>!</div>
           </div>
         </div>
-        <button class="df-btn small gold" id="btn-col-ranked">DESAFIAR</button>
+        <span style="font-size:8px;color:#dfbe82">Concl.: ${t.completions}</span>
       </div>
 
-      <div style="font-size:8px;color:#cfc6b8">
-        Build Atual: <strong style="color:${pEl.palette.light}">${pLoadout.weaponName} +${pLoadout.weaponUpgrade} (${pEl.name})</strong>
-      </div>
-      <div class="df-rule"></div>
+      <div class="bracket-row">${bracketHtml}</div>
 
-      <div style="font-size:8px;color:#9e9384">Duelo 1x1 Livre no Coliseu:</div>
-      <div class="elem-grid-4">
-        ${ELEMENT_LIST.map(
-          (e) => `
-            <button class="df-frame elem-mini ${e.id === this.coliseumRivalElem ? 'sel' : ''}" data-col-rival="${e.id}">
-              <div class="swatch" style="background:linear-gradient(135deg,${e.palette.light},${e.palette.mid})"></div>
-              <span>${e.shortName}</span>
-            </button>
-          `
-        ).join('')}
+      <div class="df-frame inspector" style="border-color:${opp.isBoss ? '#df4b4b' : '#c8ab78'}">
+        <div class="inspector-top">
+          <span class="df-serif" style="color:${opp.isBoss ? '#df4b4b' : '#e8cfa0'}">
+            ${opp.isBoss ? '👑 ' : '⚔️ '}${opp.name} (${oppEl.name})
+          </span>
+          <span style="font-size:8px;color:#9e9384">Rodada ${t.currentRound}/${COLISEUM_ROUNDS}</span>
+        </div>
+        <div class="inspector-desc">
+          Escala com sua Build (<strong style="color:${pEl.palette.light}">${pLoadout.weaponName} +${pLoadout.weaponUpgrade}</strong>).<br/>
+          Prêmio da Rodada: <strong style="color:#56c473">+${estXp} XP</strong> · <strong style="color:#dfbe82">🪙 +${estGold}</strong><br/>
+          <span style="color:#dfbe82">🎁 Ao derrotar o Boss Final (R5): <strong>👻 ALMA LENDÁRIA TIER ${roman}</strong> + Reseta na Dificuldade ${t.difficulty + 1}!</span>
+        </div>
+        <div class="inspector-btns">
+          <button class="df-btn ${opp.isBoss ? 'crimson' : 'gold'}" id="btn-col-fight" ${this.engine.mode === 'coliseum' ? 'disabled' : ''}>
+            ${opp.isBoss ? '👑 DESAFIAR BOSS FINAL' : `⚔️ LUTAR RODADA ${t.currentRound}/5`}
+          </button>
+          ${
+            t.currentRound > 1
+              ? `<button class="df-btn small" id="btn-col-reset" style="flex:0 0 auto">↻</button>`
+              : ''
+          }
+        </div>
       </div>
-
-      <button class="df-btn royal" style="width:100%" id="btn-col-free">
-        DUELO 1x1 (VS ${getElement(this.coliseumRivalElem).name.toUpperCase()})
-      </button>
     `;
 
-    body.querySelectorAll<HTMLButtonElement>('[data-col-rival]').forEach((b) => {
-      b.addEventListener('click', () => {
-        this.coliseumRivalElem = b.dataset.colRival as ElementId;
-        this.audio.playClick();
-        this.renderDrawer();
-      });
-    });
-
-    body.querySelector('#btn-col-ranked')?.addEventListener('click', () => {
+    body.querySelector('#btn-col-fight')?.addEventListener('click', () => {
       this.audio.playUltimate();
-      this.engine.startColiseum(rankedElem.id, true);
+      this.engine.startColiseumTournament();
       this.toggleDrawer(null);
       this.syncTopHud();
+      this.renderSkillHotbar();
     });
 
-    body.querySelector('#btn-col-free')?.addEventListener('click', () => {
+    body.querySelector('#btn-col-reset')?.addEventListener('click', () => {
+      this.store.resetTournamentRound();
       this.audio.playClick();
-      this.engine.startColiseum(this.coliseumRivalElem, false);
-      this.toggleDrawer(null);
-      this.syncTopHud();
+      this.showToast('Chave do Torneio reiniciada na Rodada 1');
     });
   }
 
@@ -1044,6 +1200,7 @@ export class GameUI {
     overlay.querySelector('#rev-equip')?.addEventListener('click', () => {
       this.store.equipItem(item.uid);
       this.engine.syncLiveBuild();
+      this.renderSkillHotbar();
       this.audio.playHeal();
       overlay.remove();
       this.showToast(`${item.name} equipado!`);
@@ -1052,45 +1209,95 @@ export class GameUI {
     this.shell.appendChild(overlay);
   }
 
-  private showColiseumResultModal(winner: Side, ranked: boolean): void {
+  private showColiseumResultModal(winner: Side): void {
     if (this.engine.mode !== 'coliseum') return;
     const won = winner === 'p1';
-    let detail = 'O gladiador resistiu. Melhore sua Arma, Gemas ou Árvore de Skills.';
-    if (won) {
-      const rew = this.store.recordColiseumVictory(ranked);
-      detail = `Prêmio: <strong style="color:#dfbe82">🪙 +${rew.gold}</strong> · <strong style="color:#7cc5f5">💎 +${rew.gemDust}</strong>${
-        ranked ? `<br/>Novo Rank no Coliseu: <strong>Rank ${rew.newRank}</strong>` : ''
-      }`;
-    }
-
     const overlay = document.createElement('div');
     overlay.className = 'modal-backdrop';
-    overlay.innerHTML = `
-      <div class="df-frame modal-card">
-        <h2 class="modal-title" style="color:${won ? '#56c473' : '#d94646'}">
-          ${won ? 'VITÓRIA NO COLISEU' : 'DERROTA NO COLISEU'}
-        </h2>
-        <div class="df-rule"></div>
-        <div style="font-size:9px;color:#cfc6b8;line-height:1.5">${detail}</div>
-        <div style="display:flex;gap:6px;width:100%;margin-top:4px">
-          <button class="df-btn gold" style="flex:1" id="col-again">NOVO DUELO</button>
-          <button class="df-btn royal" style="flex:1" id="col-farm">VOLTAR AO FARM</button>
+
+    if (won) {
+      const rew = this.store.recordColiseumRoundVictory();
+      const soul = rew.soulAwarded;
+
+      const soulBlock = soul
+        ? `
+          <div class="df-frame" style="width:100%;padding:9px;border-color:#dfbe82;background:#1c1714">
+            <div style="font-size:8px;color:#dfbe82">👑 RECOMPENSA DO BOSS FINAL</div>
+            <div style="font-size:26px;margin:4px 0">${soul.icon}</div>
+            <div class="df-serif" style="font-size:11px;color:#e8cfa0;font-weight:700">${soul.name}</div>
+            <div style="font-size:7.5px;color:#cfc6b8;margin-top:2px">${soul.description}</div>
+            <button class="df-btn small emerald" id="col-equip-soul" style="margin-top:6px;width:100%">✓ EQUIPAR ALMA AGORA</button>
+          </div>
+        `
+        : '';
+
+      overlay.innerHTML = `
+        <div class="df-frame modal-card" style="border-color:${soul ? '#dfbe82' : '#56c473'}">
+          <h2 class="modal-title" style="color:${soul ? '#dfbe82' : '#56c473'}">
+            ${soul ? 'TORNEIO CONCLUÍDO!' : 'RODADA VENCIDA!'}
+          </h2>
+          <div class="df-rule"></div>
+          <div style="font-size:9px;color:#cfc6b8;line-height:1.55">
+            <strong style="color:#56c473">❖ +${rew.xpEarned} XP</strong> ·
+            <strong style="color:#dfbe82">🪙 +${rew.goldEarned}</strong> ·
+            <strong style="color:#7cc5f5">💎 +${rew.gemDustEarned}</strong>
+            ${rew.leveledUp ? `<br/><strong style="color:#e8cfa0">⭐ SUBIU PARA NÍVEL ${rew.newLevel}! (+1 Ponto de Skill)</strong>` : ''}
+            ${soul ? `<br/><span style="color:#dfbe82">Torneio reiniciado na Dificuldade ${rew.nextDifficulty}!</span>` : ''}
+          </div>
+          ${soulBlock}
+          <div style="display:flex;gap:6px;width:100%;margin-top:4px">
+            <button class="df-btn gold" style="flex:1" id="col-next">
+              ${soul ? `▶ COLISEU D${rew.nextDifficulty}` : `▶ RODADA ${this.store.data.tournament.currentRound}/5`}
+            </button>
+            <button class="df-btn royal" style="flex:1" id="col-farm">↩ FARM PVE</button>
+          </div>
         </div>
-      </div>
-    `;
-    overlay.querySelector('#col-again')?.addEventListener('click', () => {
-      overlay.remove();
-      const nextElem = ranked
-        ? ELEMENT_LIST[(this.store.data.coliseumRank - 1) % ELEMENT_LIST.length].id
-        : this.coliseumRivalElem;
-      this.engine.startColiseum(nextElem, ranked);
-      this.syncTopHud();
-    });
+      `;
+
+      if (soul) {
+        overlay.querySelector('#col-equip-soul')?.addEventListener('click', (ev) => {
+          this.store.equipItem(soul.uid);
+          this.engine.syncLiveBuild();
+          this.audio.playHeal();
+          const btn = ev.currentTarget as HTMLButtonElement;
+          btn.textContent = '✓ ALMA EQUIPADA!';
+          btn.disabled = true;
+        });
+      }
+
+      overlay.querySelector('#col-next')?.addEventListener('click', () => {
+        overlay.remove();
+        this.engine.startColiseumTournament();
+        this.syncTopHud();
+      });
+    } else {
+      overlay.innerHTML = `
+        <div class="df-frame modal-card" style="border-color:#d94646">
+          <h2 class="modal-title" style="color:#d94646">DERROTA NO COLISEU</h2>
+          <div class="df-rule"></div>
+          <div style="font-size:9px;color:#cfc6b8;line-height:1.5">
+            O adversário prevaleceu.<br/>
+            Use as 3 habilidades da arma no momento certo, troque o elemento para counter ou reforce sua Build!
+          </div>
+          <div style="display:flex;gap:6px;width:100%;margin-top:4px">
+            <button class="df-btn gold" style="flex:1" id="col-retry">↻ TENTAR DE NOVO</button>
+            <button class="df-btn royal" style="flex:1" id="col-farm">↩ FARM PVE</button>
+          </div>
+        </div>
+      `;
+      overlay.querySelector('#col-retry')?.addEventListener('click', () => {
+        overlay.remove();
+        this.engine.startColiseumTournament();
+        this.syncTopHud();
+      });
+    }
+
     overlay.querySelector('#col-farm')?.addEventListener('click', () => {
       overlay.remove();
       this.engine.startInfiniteFarm();
       this.syncTopHud();
     });
+
     this.shell.appendChild(overlay);
   }
 
@@ -1111,6 +1318,7 @@ export class GameUI {
       if (hudTimer >= 0.1) {
         hudTimer = 0;
         this.syncTopHud();
+        this.syncSkillCooldowns();
       }
 
       this.rafId = requestAnimationFrame(tick);
