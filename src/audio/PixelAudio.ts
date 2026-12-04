@@ -11,13 +11,58 @@ export class PixelAudio {
   private masterGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
+  private musicBus: GainNode | null = null;
   private reverbNode: ConvolverNode | null = null;
   private reverbSend: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
   public muted = false;
   public musicMuted = false;
+  public masterVolume = 0.85;
+  public musicVolume = 0.7;
+  public sfxVolume = 0.9;
   public intenseMode = false; // Ativa tímpanos mais fortes em Chefes e Coliseu!
+
+  private static readonly STORAGE_KEY = 'ball_x_elements_audio_v1';
+
+  constructor() {
+    this.loadSettings();
+  }
+
+  private loadSettings(): void {
+    try {
+      const raw = window.localStorage.getItem(PixelAudio.STORAGE_KEY);
+      if (!raw) return;
+      const p = JSON.parse(raw) as Partial<{
+        muted: boolean;
+        masterVolume: number;
+        musicVolume: number;
+        sfxVolume: number;
+      }>;
+      if (typeof p.muted === 'boolean') this.muted = p.muted;
+      if (typeof p.masterVolume === 'number') this.masterVolume = Math.max(0, Math.min(1, p.masterVolume));
+      if (typeof p.musicVolume === 'number') this.musicVolume = Math.max(0, Math.min(1, p.musicVolume));
+      if (typeof p.sfxVolume === 'number') this.sfxVolume = Math.max(0, Math.min(1, p.sfxVolume));
+    } catch {
+      // ignore
+    }
+  }
+
+  private saveSettings(): void {
+    try {
+      window.localStorage.setItem(
+        PixelAudio.STORAGE_KEY,
+        JSON.stringify({
+          muted: this.muted,
+          masterVolume: this.masterVolume,
+          musicVolume: this.musicVolume,
+          sfxVolume: this.sfxVolume,
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }
 
   private musicTimer: number | null = null;
   private stepIdx = 0;
@@ -48,15 +93,15 @@ export class PixelAudio {
       this.ctx = new AudioCtx();
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0.85;
+      this.masterGain.gain.value = this.muted ? 0 : this.masterVolume;
       this.masterGain.connect(this.ctx.destination);
 
       this.sfxGain = this.ctx.createGain();
-      this.sfxGain.gain.value = 0.9;
+      this.sfxGain.gain.value = this.sfxVolume;
       this.sfxGain.connect(this.masterGain);
 
       this.musicGain = this.ctx.createGain();
-      this.musicGain.gain.value = this.musicMuted ? 0 : 0.42;
+      this.musicGain.gain.value = this.musicMuted ? 0 : this.musicVolume * 0.62;
       this.musicGain.connect(this.masterGain);
 
       // Reverb sintético de catedral (2.2s de cauda quente)
@@ -66,6 +111,15 @@ export class PixelAudio {
       this.reverbSend.gain.value = 0.45;
       this.reverbNode.connect(this.reverbSend);
       this.reverbSend.connect(this.masterGain);
+
+      // Barramento de música que respeita musicVolume inclusive no reverb
+      this.musicBus = this.ctx.createGain();
+      this.musicBus.gain.value = 1;
+      this.musicBus.connect(this.musicGain);
+      const musicRevTap = this.ctx.createGain();
+      musicRevTap.gain.value = 0.7;
+      this.musicGain.connect(musicRevTap);
+      musicRevTap.connect(this.reverbNode);
 
       // Buffer de ruído branco para explosões, vento, gelo e pratos
       this.noiseBuffer = this.buildNoiseBuffer(this.ctx, 1.0);
@@ -106,11 +160,48 @@ export class PixelAudio {
     }
   }
 
+  private applyGains(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.masterVolume, now, 0.04);
+    }
+    if (this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(this.musicMuted ? 0 : this.musicVolume * 0.62, now, 0.04);
+    }
+    if (this.sfxGain) {
+      this.sfxGain.gain.setTargetAtTime(this.sfxVolume, now, 0.04);
+    }
+  }
+
   public setMuted(mute: boolean): void {
     this.muted = mute;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(mute ? 0 : 0.85, this.ctx.currentTime, 0.05);
-    }
+    this.saveSettings();
+    if (!mute) this.unlock();
+    this.applyGains();
+  }
+
+  public setMasterVolume(val: number): void {
+    this.masterVolume = Math.max(0, Math.min(1, val));
+    if (this.masterVolume > 0 && this.muted) this.muted = false;
+    this.saveSettings();
+    this.unlock();
+    this.applyGains();
+  }
+
+  public setMusicVolume(val: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, val));
+    this.musicMuted = this.musicVolume <= 0.001;
+    this.saveSettings();
+    this.unlock();
+    this.applyGains();
+  }
+
+  public setSfxVolume(val: number): void {
+    this.sfxVolume = Math.max(0, Math.min(1, val));
+    this.saveSettings();
+    this.unlock();
+    this.applyGains();
   }
 
   public setIntenseMode(intense: boolean): void {
@@ -168,8 +259,7 @@ export class PixelAudio {
 
         osc.connect(filter);
         filter.connect(gain);
-        gain.connect(this.musicGain!);
-        gain.connect(this.reverbNode!);
+        gain.connect(this.musicBus ?? this.musicGain!);
 
         osc.start(now);
         osc.stop(now + 3.25);
@@ -194,14 +284,14 @@ export class PixelAudio {
     g.gain.linearRampToValueAtTime(0.045, now + 0.22);
     g.gain.exponentialRampToValueAtTime(0.0005, now + 1.45);
     osc.connect(g);
-    g.connect(this.reverbNode);
+    g.connect(this.musicBus ?? this.musicGain!);
     osc.start(now + 0.18);
     osc.stop(now + 1.5);
   }
 
   private playTimpani(when: number, baseFreq: number, volume: number): void {
     const ctx = this.ctx;
-    if (!ctx || !this.musicGain || !this.reverbNode) return;
+    if (!ctx || !this.musicGain) return;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
@@ -213,8 +303,7 @@ export class PixelAudio {
     gain.gain.exponentialRampToValueAtTime(0.0008, when + 0.55);
 
     osc.connect(gain);
-    gain.connect(this.musicGain);
-    gain.connect(this.reverbNode);
+    gain.connect(this.musicBus ?? this.musicGain);
     osc.start(when);
     osc.stop(when + 0.6);
   }

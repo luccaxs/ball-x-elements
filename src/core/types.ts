@@ -12,9 +12,38 @@ export type ElementId =
 
 export type Rarity = 'comum' | 'raro' | 'epico' | 'lendario';
 
-export type EquipSlot = 'weapon' | 'armor' | 'ring' | 'amulet' | 'soul';
+export type HeroClassId = 'conjurador' | 'guerreiro' | 'atirador' | 'assassino';
 
-export type WeaponArchetype = 'cajado' | 'grimorio' | 'cetro' | 'reliquia';
+export type HeroSkinId =
+  | 'padrao'
+  | 'paladino'
+  | 'cavaleiro_cinzas'
+  | 'ceifador'
+  | 'valquiria'
+  | 'soberano_dragao';
+
+export type EquipSlot = 'weapon' | 'grimoire' | 'armor' | 'ring' | 'amulet' | 'soul';
+
+export type WeaponArchetype =
+  | 'cajado'
+  | 'grimorio'
+  | 'cetro'
+  | 'reliquia'
+  | 'espada'
+  | 'machado'
+  | 'arco'
+  | 'besta'
+  | 'adaga'
+  | 'garra';
+
+export type OffhandKind =
+  | 'grimorio'
+  | 'escudo'
+  | 'espada_sec'
+  | 'aljava'
+  | 'luneta'
+  | 'adaga_sec'
+  | 'veneno';
 
 export type ChestCategory = 'padrao' | 'raro' | 'epico' | 'lendario';
 
@@ -75,8 +104,10 @@ export interface OwnedItem {
   slot: EquipSlot;
   rarity: Rarity;
   upgrade: number; // 0..12
+  heroClass?: HeroClassId; // Classe exclusiva (undefined = universal: armadura/anel/amuleto/alma)
   element?: ElementId;
   archetype?: WeaponArchetype;
+  offhandKind?: OffhandKind;
   soulTier?: number; // Dificuldade do Coliseu que gerou a Alma Lendária
   icon: string;
   description: string;
@@ -95,6 +126,7 @@ export interface ShopOffer {
 
 export interface EquippedBuildIds {
   weaponUid: string;
+  grimoireUid: string | null;
   armorUid: string | null;
   ringUid: string | null;
   amuletUid: string | null;
@@ -109,6 +141,10 @@ export interface ColiseumTournamentState {
 }
 
 export interface PlayerSaveData {
+  playerName: string;
+  heroClass: HeroClassId;
+  activeSkin: HeroSkinId;
+  unlockedSkins: HeroSkinId[];
   heroLevel: number;
   heroXp: number;
   gold: number;
@@ -122,16 +158,30 @@ export interface PlayerSaveData {
   inventory: OwnedItem[];
   gems: OwnedGem[];
   equipped: EquippedBuildIds;
+  classGear?: Partial<Record<HeroClassId, { weaponUid: string; grimoireUid: string | null }>>;
   skills: Record<SkillId, number>;
   shopOffers: ShopOffer[];
 }
 
 export interface CombatLoadout {
+  heroClass?: HeroClassId;
+  skinId?: HeroSkinId;
   elementId: ElementId;
+  grimoireElement?: ElementId;
+  offhandKind?: OffhandKind;
+  weaponColor?: string;
+  offhandColor?: string;
+  synergyId?: string;
+  synergyName?: string;
+  synergyColor?: string;
+  synergySecondaryColor?: string;
+  synergySubAbilityName?: string;
+  synergySubAbilityDesc?: string;
   archetype: WeaponArchetype;
   weaponName: string;
   weaponRarity: Rarity;
   weaponUpgrade: number;
+  weaponScale?: number; // Escala visual e de alcance da arma (aumenta em dificuldades maiores!)
   bonusHp: number;
   bonusShield: number;
   damageMult: number;
@@ -154,6 +204,8 @@ export interface ActiveSkillDef {
   cooldown: number; // seconds
   description: string;
   color: string;
+  secondaryColor?: string;
+  isSynergy?: boolean;
   kind: 'offensive' | 'utility' | 'signature';
 }
 
@@ -165,11 +217,40 @@ export interface SpellPalette {
   highlight: string;
 }
 
-export type MobKind = 'slime' | 'wisp' | 'golem' | 'geode' | 'boss';
+export type MobKind =
+  | 'slime'
+  | 'goblin'
+  | 'skeleton'
+  | 'orc'
+  | 'wolf'
+  | 'cultist'
+  | 'golem'
+  | 'demon'
+  | 'geode'
+  | 'boss';
+
+export type BossArchetype = 'orc_king' | 'lich' | 'demon_lord' | 'dragon';
+
+export type MobWeaponKind =
+  | 'dagger'
+  | 'axe'
+  | 'claws'
+  | 'hammer'
+  | 'spike'
+  | 'bow'
+  | 'staff'
+  | 'trident'
+  | 'crystal'
+  | 'scythe'
+  | 'greatsword';
 
 export interface MobEntity {
   id: string;
   kind: MobKind;
+  raceLabel: string;
+  bossArchetype?: BossArchetype;
+  weaponKind: MobWeaponKind;
+  weaponScale: number;
   element: ElementId;
   name: string;
   x: number;
@@ -185,12 +266,77 @@ export interface MobEntity {
   spellDamage: number;
   castTimer: number;
   castInterval: number;
+  aimAngle: number;
+  spinSpeed: number;
+  spinDir: 1 | -1;
+  spinRecoil?: number;
+  castFlash?: number;
   hitFlash: number;
   scaleX: number;
   scaleY: number;
   statuses: StatusEffect[];
   goldBase: number;
   isGemMob?: boolean;
+}
+
+export interface MagicCircleFX {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  color: string;
+  secondaryColor: string;
+  life: number;
+  maxLife: number;
+  rotation: number;
+}
+
+export interface SlashArcFX {
+  x: number;
+  y: number;
+  radius: number;
+  startAngle: number;
+  endAngle: number;
+  color: string;
+  coreColor: string;
+  life: number;
+  maxLife: number;
+  thickness: number;
+}
+
+export interface SkyStrikeFX {
+  x: number;
+  y: number;
+  color: string;
+  secondaryColor: string;
+  kind: 'meteor' | 'arrow' | 'pillar' | 'ice';
+  life: number;
+  maxLife: number;
+  radius: number;
+}
+
+export interface AfterimageFX {
+  x: number;
+  y: number;
+  radius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface OrbitBladeFX {
+  owner: Side;
+  angle: number;
+  radius: number;
+  speed: number;
+  damage: number;
+  element: ElementId;
+  color: string;
+  secondaryColor: string;
+  life: number;
+  maxLife: number;
+  hitCooldown: number;
+  style: 'sword' | 'dagger' | 'rune';
 }
 
 export interface PixelParticle {
@@ -203,6 +349,16 @@ export interface PixelParticle {
   life: number;
   maxLife: number;
   shape?: 'square' | 'diamond';
+}
+
+export interface ImpactFX {
+  x: number;
+  y: number;
+  kind: 'hit' | 'crit' | 'clash' | 'burst' | 'block';
+  color: string;
+  color2: string;
+  life: number;
+  maxLife: number;
 }
 
 export interface ShockwaveRing {

@@ -1,4 +1,4 @@
-import { ChestCategory, ElementId, EquipSlot, GemKind, OwnedItem, SkillId, WeaponArchetype } from '../core/types';
+import { ChestCategory, ElementId, EquipSlot, GemKind, HeroClassId, HeroSkinId, OffhandKind, OwnedItem, SkillId, WeaponArchetype } from '../core/types';
 
 /**
  * Atlas Procedural de Ícones Pixel Art 16×16 (100% livre de emojis).
@@ -441,6 +441,159 @@ const MAT_RELIC: string[] = [
   '......k321k.....',
   '.....k22100k....',
   '......kkkkk.....',
+  '................',
+  '................',
+];
+
+// === NOVAS ARMAS EXCLUSIVAS DE CLASSE (ESPADA, MACHADO, ARCO, BESTA, ADAGA, GARRA, ALJAVA, LUNETA) ===
+const MAT_SWORD_SINGLE: string[] = [
+  '...........kkk..',
+  '..........k3w2k.',
+  '.........k3w21k.',
+  '........k3w210k.',
+  '.......k32210k..',
+  '......k32210k...',
+  '.....k32110k....',
+  '..kkk22110k.....',
+  '.kgg22110k......',
+  '..kkgg10k.......',
+  '...kbbggk.......',
+  '..kbb0kggk......',
+  '.kgg0k..kk......',
+  '.kggk...........',
+  '..kk............',
+  '................',
+];
+
+const MAT_AXE: string[] = [
+  '........kkkkk...',
+  '......kk33221k..',
+  '.....k3w221100k.',
+  '....k322110000k.',
+  '....k221100000k.',
+  '.....k1100b00k..',
+  '......kkbb0kk...',
+  '.......kbb0k....',
+  '......kbb0k.....',
+  '.....kbb0k......',
+  '....kbb0k.......',
+  '...kbb0k........',
+  '..kbb0k.........',
+  '.kgg0k..........',
+  '..kkk...........',
+  '................',
+];
+
+const MAT_BOW: string[] = [
+  '......kkkk......',
+  '....kkbb21k.....',
+  '...kbb0k.w1k....',
+  '..kbb0k..w.k....',
+  '.kbb0k...w..k...',
+  '.kbbk...kw32k...',
+  'kbbk...k3w21k...',
+  'kbbkkkk2210k....',
+  'kbbk...k10k.....',
+  '.kbbk...kw......',
+  '.kbb0k...w......',
+  '..kbb0k..w......',
+  '...kbb0k.w......',
+  '....kkbb2k......',
+  '......kkkk......',
+  '................',
+];
+
+const MAT_CROSSBOW: string[] = [
+  '................',
+  '......kkkk......',
+  '....kk2211kk....',
+  '...k21k..k10k...',
+  '..k21k.kk.k10k..',
+  '.k21k.k3w2k100k.',
+  'k21kkk32210kkk0k',
+  '.kkbb221100bbkk.',
+  '...kkbb00bbkk...',
+  '.....kbb00k.....',
+  '.....kbb00k.....',
+  '....kbb0000k....',
+  '....kbb0000k....',
+  '.....kkkkkk.....',
+  '................',
+  '................',
+];
+
+const MAT_DAGGER: string[] = [
+  '................',
+  '..........kkk...',
+  '.........k3w2k..',
+  '........k3w21k..',
+  '.......k32210k..',
+  '......k32110k...',
+  '.....k22100k....',
+  '....k21100k.....',
+  '...kg210kk......',
+  '..kgg0kk........',
+  '.kbbggk.........',
+  'kgg0k...........',
+  '.kkk............',
+  '................',
+  '................',
+  '................',
+];
+
+const MAT_CLAW: string[] = [
+  '................',
+  '....kk..kk..kk..',
+  '...k3wk.k3wk3wk.',
+  '...k21k.k21k21k.',
+  '..k321k.k32k21k.',
+  '..k210k.k21k10k.',
+  '..k210kkk21k10k.',
+  '..k100gggg0000k.',
+  '..kgggggggggggk.',
+  '...k111111110k..',
+  '...k110000000k..',
+  '....k0000000k...',
+  '.....kkkkkkk....',
+  '................',
+  '................',
+  '................',
+];
+
+const MAT_QUIVER: string[] = [
+  '..kk..kk..kk....',
+  '.k32kk32kk32k...',
+  '.k21kk21kk21k...',
+  '..kwwkwwkwwk....',
+  '..kkkkkkkkkk....',
+  '..kbb2222bbk....',
+  '..kbb1111bbk....',
+  '...kbb11bb0k....',
+  '...kbb11bb0k....',
+  '....kbbbb0k.....',
+  '....kbbbb0k.....',
+  '.....kbb0k......',
+  '.....kgg0k......',
+  '......kkk.......',
+  '................',
+  '................',
+];
+
+const MAT_SCOPE: string[] = [
+  '................',
+  '.....kkkkkk.....',
+  '...kkggggggkk...',
+  '..kgg332211ggk..',
+  '.kgg3w221110ggk.',
+  '.kg3221110000gk.',
+  '.kg2211ww1000gk.',
+  '.kg211w321000gk.',
+  '.kg1111210000gk.',
+  '.kgg11000000ggk.',
+  '..kgg000000ggk..',
+  '...kkggggggkk...',
+  '.....kkkkkk.....',
+  '................',
   '................',
   '................',
 ];
@@ -1004,7 +1157,11 @@ export type UiIconName =
   | 'boss_skull'
   | 'socket_empty'
   | 'lock'
-  | 'power';
+  | 'power'
+  | 'settings'
+  | 'profile'
+  | 'synergy'
+  | 'skins';
 
 export function getUiIconUrl(name: UiIconName): string {
   switch (name) {
@@ -1056,6 +1213,14 @@ export function getUiIconUrl(name: UiIconName): string {
       return getCached('ui_sock_empty', MAT_SOCKET_EMPTY, tonePal('#2b2522', '#52463a', '#7f6849', '#c8ab78'));
     case 'lock':
       return getCached('ui_lock', MAT_LOCK, tonePal(BASE.s0, BASE.s1, BASE.s2, BASE.s3));
+    case 'settings':
+      return getCached('ui_settings', MAT_AUTO_GEAR, tonePal(BASE.g0, BASE.g1, BASE.g2, BASE.g3));
+    case 'profile':
+      return getCached('ui_profile', MAT_CROWN, tonePal(BASE.c0, BASE.c1, BASE.c2, '#ffffff'));
+    case 'synergy':
+      return getCached('ui_synergy', MAT_SK_MULTISHOT, tonePal('#6e2578', '#e05892', '#ffd675', '#ffffff'));
+    case 'skins':
+      return getCached('ui_skins', MAT_ARMOR, tonePal('#6e4815', '#d9a438', '#ffe485', '#ffffff'));
   }
 }
 
@@ -1094,6 +1259,7 @@ export function getChestIconUrl(cat: ChestCategory): string {
 export function getSlotPlaceholderUrl(slot: EquipSlot): string {
   const dim = tonePal('#26211e', '#4c433c', '#6e6258', '#8a7c70');
   if (slot === 'weapon') return getCached('ph_weapon', MAT_STAFF, dim);
+  if (slot === 'grimoire') return getCached('ph_grimoire', MAT_GRIMOIRE, dim);
   if (slot === 'armor') return getCached('ph_armor', MAT_ARMOR, dim);
   if (slot === 'ring') return getCached('ph_ring', MAT_RING, dim);
   if (slot === 'amulet') return getCached('ph_amulet', MAT_AMULET, dim);
@@ -1105,14 +1271,48 @@ export function getItemIconUrl(item: {
   slot: EquipSlot;
   element?: ElementId;
   archetype?: WeaponArchetype;
+  offhandKind?: OffhandKind;
   soulTier?: number;
 }): string {
+  if (item.slot === 'grimoire') {
+    const el = item.element ?? 'agua';
+    const p = ELEM_PAL[el];
+    const ok = item.offhandKind ?? 'grimorio';
+    const mat =
+      ok === 'escudo'
+        ? MAT_SK_SHIELD
+        : ok === 'espada_sec'
+        ? MAT_SWORD_SINGLE
+        : ok === 'aljava'
+        ? MAT_QUIVER
+        : ok === 'luneta'
+        ? MAT_SCOPE
+        : ok === 'adaga_sec'
+        ? MAT_DAGGER
+        : ok === 'veneno'
+        ? MAT_SK_ACID
+        : MAT_GRIMOIRE;
+    return getCached(`off_${ok}_${el}`, mat, tonePal(p.d, p.m, p.l, p.h));
+  }
+
   if (item.slot === 'weapon') {
     const el = item.element ?? 'fogo';
     const arch = item.archetype ?? 'cajado';
     const p = ELEM_PAL[el];
     const mat =
-      arch === 'grimorio'
+      arch === 'espada'
+        ? MAT_SWORD_SINGLE
+        : arch === 'machado'
+        ? MAT_AXE
+        : arch === 'arco'
+        ? MAT_BOW
+        : arch === 'besta'
+        ? MAT_CROSSBOW
+        : arch === 'adaga'
+        ? MAT_DAGGER
+        : arch === 'garra'
+        ? MAT_CLAW
+        : arch === 'grimorio'
         ? MAT_GRIMOIRE
         : arch === 'cetro'
         ? MAT_SCEPTER
@@ -1171,6 +1371,59 @@ export function getItemIconUrl(item: {
 }
 
 export function getActiveSkillIconUrl(skillId: string): string {
+  // Skills Exclusivas das Novas Classes (Guerreiro, Atirador, Assassino)
+  if (skillId.startsWith('cls_')) {
+    const classSkillMap: Record<string, { mat: string[]; pal: [string, string, string, string]; bg: [string, string] }> = {
+      cls_war_1: { mat: MAT_SWORD_SINGLE, pal: ['#7a2914', '#e87a2e', '#ffe07d', '#ffffff'], bg: ['#381910', '#1a0c08'] },
+      cls_war_2: { mat: MAT_SK_SHIELD, pal: ['#12466e', '#32a8e0', '#9ef5ff', '#ffffff'], bg: ['#102538', '#08121c'] },
+      cls_war_sh_3: { mat: MAT_SK_SHIELD, pal: ['#6e4d12', '#d9a438', '#8cecff', '#ffffff'], bg: ['#122638', '#2b200d'] },
+      cls_war_dw_1: { mat: MAT_SWORDS, pal: ['#7a1b14', '#e8492e', '#ffe07d', '#ffffff'], bg: ['#3b1210', '#1c0a08'] },
+      cls_war_dw_2: { mat: MAT_SK_HASTE, pal: ['#751822', '#e04252', '#ffb35c', '#ffffff'], bg: ['#361014', '#1a080a'] },
+      cls_war_dw_3: { mat: MAT_SK_MULTISHOT, pal: ['#7d1b1b', '#e85a2e', '#ffe37d', '#ffffff'], bg: ['#3b1212', '#1c0a0a'] },
+      cls_rng_1: { mat: MAT_SCOPE, pal: ['#755210', '#e0b338', '#ff758f', '#ffffff'], bg: ['#33240d', '#2b0e18'] },
+      cls_rng_qv_1: { mat: MAT_BOW, pal: ['#165c2b', '#44c968', '#fee761', '#ffffff'], bg: ['#102e19', '#08170c'] },
+      cls_rng_2: { mat: MAT_SK_WIND, pal: ['#145266', '#3cc4c4', '#a8fff0', '#ffffff'], bg: ['#0e2a33', '#07151a'] },
+      cls_rng_sc_2: { mat: MAT_SCOPE, pal: ['#6e1530', '#e04268', '#ffe37d', '#ffffff'], bg: ['#300d18', '#1c1509'] },
+      cls_rng_qv_3: { mat: MAT_QUIVER, pal: ['#185c2e', '#4cd975', '#fee761', '#ffffff'], bg: ['#112e19', '#24200c'] },
+      cls_rng_sc_3: { mat: MAT_SK_SOLAR, pal: ['#7a5210', '#f0b835', '#ff6b8a', '#ffffff'], bg: ['#36240c', '#2b0e18'] },
+      cls_asn_1: { mat: MAT_DAGGER, pal: ['#6e1233', '#e03668', '#ff99b8', '#ffffff'], bg: ['#330c1a', '#17060d'] },
+      cls_asn_2: { mat: MAT_CLAW, pal: ['#3e175c', '#9a47d6', '#9ef2ff', '#ffffff'], bg: ['#210d30', '#0e0717'] },
+      cls_asn_dw_3: { mat: MAT_SKULL_BOSS, pal: ['#6b1129', '#d93654', '#f2b8ff', '#ffffff'], bg: ['#300a15', '#170610'] },
+      cls_asn_ps_1: { mat: MAT_SK_ACID, pal: ['#1e5716', '#5ad948', '#d6ff82', '#ffffff'], bg: ['#122b0e', '#1a0c26'] },
+      cls_asn_ps_2: { mat: MAT_SOUL, pal: ['#1b5724', '#4cd968', '#d49eff', '#ffffff'], bg: ['#0f2914', '#1d0d29'] },
+      cls_asn_ps_3: { mat: MAT_SK_ACID, pal: ['#3c1557', '#8c3ec9', '#8af068', '#ffffff'], bg: ['#210c30', '#122b10'] },
+    };
+    const cfg = classSkillMap[skillId];
+    if (cfg) {
+      return getCached(skillId, cfg.mat, tonePal(cfg.pal[0], cfg.pal[1], cfg.pal[2], cfg.pal[3]), cfg.bg);
+    }
+  }
+
+  // Skills Fundidas de Sinergia (syn_<id>) com gradiente bicolor exclusivo!
+  if (skillId.startsWith('syn_')) {
+    const k = skillId.slice(4);
+    const map: Record<string, { mat: string[]; pal: [string, string, string, string]; bg: [string, string] }> = {
+      vapor: { mat: MAT_SK_WAVE, pal: ['#9e3418', '#ff8c42', '#7de8ff', '#ffffff'], bg: ['#3d1c16', '#10293d'] },
+      magma: { mat: MAT_SK_FIREBALL, pal: ['#6b1c10', '#e84925', '#ffb35c', '#fff4cc'], bg: ['#3d130e', '#24180d'] },
+      incendio: { mat: MAT_SK_WIND, pal: ['#852110', '#ff6e26', '#99f578', '#ffffff'], bg: ['#3b180e', '#102916'] },
+      plasma: { mat: MAT_SK_LIGHTNING, pal: ['#801540', '#ff4778', '#fee761', '#ffffff'], bg: ['#3b1024', '#2b240b'] },
+      fenix: { mat: MAT_SK_SOLAR, pal: ['#944210', '#ff9e33', '#fff4b8', '#ffffff'], bg: ['#3d200d', '#332b12'] },
+      chama_negra: { mat: MAT_SOUL, pal: ['#4a1242', '#c42b5e', '#d68cff', '#ffffff'], bg: ['#2b0d24', '#160921'] },
+      tempestade: { mat: MAT_SK_LIGHTNING, pal: ['#124685', '#2ea8ff', '#fee761', '#ffffff'], bg: ['#0e2545', '#2b240b'] },
+      nevasca: { mat: MAT_SK_FROST, pal: ['#165278', '#5cd6ff', '#b8ffd6', '#ffffff'], bg: ['#0e2a3d', '#0f2b22'] },
+      cristal: { mat: MAT_GEM_T3, pal: ['#1c5d7a', '#42c5f5', '#f0c48d', '#ffffff'], bg: ['#102b3b', '#261b11'] },
+      eclipse: { mat: MAT_SK_VOID, pal: ['#451869', '#a64ce0', '#ffe385', '#ffffff'], bg: ['#240e38', '#332910'] },
+      praga: { mat: MAT_SK_ACID, pal: ['#3b1457', '#8c3ec9', '#8af068', '#ffffff'], bg: ['#210c30', '#122b10'] },
+      magnetismo: { mat: MAT_SK_SLAM, pal: ['#6e4618', '#d99848', '#fee761', '#ffffff'], bg: ['#2e1d0d', '#2b250c'] },
+    };
+    const cfg = map[k] ?? {
+      mat: MAT_SK_MULTISHOT,
+      pal: ['#5c1e75', '#d94c8a', '#ffe07d', '#ffffff'] as [string, string, string, string],
+      bg: ['#2c1238', '#2e220f'] as [string, string],
+    };
+    return getCached(skillId, cfg.mat, tonePal(cfg.pal[0], cfg.pal[1], cfg.pal[2], cfg.pal[3]), cfg.bg);
+  }
+
   // Slot 1: sk1_<element>, Slot 2: sk2_<archetype>, Slot 3: sk3_<element>
   const [prefix, key] = skillId.split('_');
   if (prefix === 'sk2') {
@@ -1252,7 +1505,13 @@ export function uiIco(name: UiIconName, size = 14, cls = ''): string {
   return imgTag(getUiIconUrl(name), size, cls);
 }
 
-export function itemIco(item: OwnedItem | { templateId?: string; slot: EquipSlot; element?: ElementId; archetype?: WeaponArchetype; soulTier?: number }, size = 24, cls = ''): string {
+export function itemIco(
+  item:
+    | OwnedItem
+    | { templateId?: string; slot: EquipSlot; element?: ElementId; archetype?: WeaponArchetype; offhandKind?: OffhandKind; soulTier?: number },
+  size = 24,
+  cls = ''
+): string {
   return imgTag(getItemIconUrl(item), size, cls);
 }
 
@@ -1274,6 +1533,38 @@ export function talentIco(skillId: SkillId, size = 34, cls = ''): string {
 
 export function elemIco(el: ElementId, size = 16, cls = ''): string {
   return imgTag(getElementIconUrl(el), size, cls);
+}
+
+export function getClassIconUrl(cls: HeroClassId): string {
+  if (cls === 'guerreiro') return getCached('cls_ico_war', MAT_SWORDS, tonePal('#6e4815', '#d99838', '#ffe385', '#ffffff'), ['#302010', '#140d07']);
+  if (cls === 'atirador') return getCached('cls_ico_rng', MAT_SK_CRIT, tonePal('#16592c', '#3ec466', '#a8ff9e', '#ffffff'), ['#102b18', '#08140c']);
+  if (cls === 'assassino') return getCached('cls_ico_asn', MAT_SKULL_BOSS, tonePal('#5e1330', '#d93666', '#f2b8ff', '#ffffff'), ['#2b0b18', '#12060c']);
+  return getCached('cls_ico_mag', MAT_STAFF, tonePal('#124678', '#38a6e8', '#9ef5ff', '#ffffff'), ['#0f2238', '#08101c']);
+}
+
+export function getSkinIconUrl(skin: HeroSkinId): string {
+  switch (skin) {
+    case 'paladino':
+      return getCached('skin_pal', MAT_CROWN, tonePal('#7a5512', '#e0b338', '#fff099', '#ffffff'), ['#33270d', '#141007']);
+    case 'cavaleiro_cinzas':
+      return getCached('skin_ash', MAT_ARMOR, tonePal('#5e1914', '#cf4828', '#ffa852', '#fff0c2'), ['#30130e', '#140908']);
+    case 'ceifador':
+      return getCached('skin_reap', MAT_SOUL, tonePal('#3b1457', '#8f3ed1', '#e0a8ff', '#ffffff'), ['#210c30', '#0d0614']);
+    case 'valquiria':
+      return getCached('skin_valk', MAT_GEM_T3, tonePal('#145975', '#3ec4e0', '#b8faff', '#ffffff'), ['#0f2c38', '#07141c']);
+    case 'soberano_dragao':
+      return getCached('skin_drag', MAT_SKULL_BOSS, tonePal('#75121d', '#e03644', '#ffe07d', '#ffffff'), ['#360d12', '#170608']);
+    default:
+      return getCached('skin_def', MAT_RELIC, tonePal('#4a3c28', '#9c8056', '#e8cfa0', '#ffffff'), ['#241e18', '#110e0d']);
+  }
+}
+
+export function classIco(cls: HeroClassId, size = 28, clsName = ''): string {
+  return imgTag(getClassIconUrl(cls), size, clsName);
+}
+
+export function skinIco(skin: HeroSkinId, size = 28, clsName = ''): string {
+  return imgTag(getSkinIconUrl(skin), size, clsName);
 }
 
 export function slotPlaceholderIco(slot: EquipSlot, size = 24, cls = ''): string {

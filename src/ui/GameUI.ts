@@ -1,4 +1,6 @@
+import { getHeroClass, getHeroSkin, HERO_CLASSES, HERO_SKINS } from '../core/ClassSkinData';
 import { getElement } from '../core/ElementData';
+import { resolveClassSynergy } from '../core/ElementSynergy';
 import { GameEngine } from '../core/GameEngine';
 import {
   CHEST_CATALOG,
@@ -6,6 +8,7 @@ import {
   GEM_CATALOG,
   GEM_TIER_NAMES,
   getEffectiveItemStats,
+  getItemBattlePower,
   getSellValue,
   getSkillCost,
   getSkillNode,
@@ -24,6 +27,8 @@ import {
   ChestCategory,
   EquipSlot,
   GemKind,
+  HeroClassId,
+  HeroSkinId,
   OwnedItem,
   Side,
   SkillId,
@@ -33,11 +38,13 @@ import { ArenaRenderer } from '../render/ArenaRenderer';
 import {
   activeSkillIco,
   chestIco,
+  classIco,
   elemIco,
   gemIco,
   getActiveSkillIconUrl,
   getUiIconUrl,
   itemIco,
+  skinIco,
   slotPlaceholderIco,
   talentIco,
   uiIco,
@@ -54,6 +61,8 @@ export class GameUI {
   private renderer!: ArenaRenderer;
 
   private openDrawer: DrawerKind = null;
+  private profileSubTab: 'profile' | 'classes' | 'skins' | 'equip' = 'profile';
+  private editingName = false;
   private buildSlotFilter: EquipSlot = 'weapon';
   private selectedItemUid: string | null = null;
   private selectedSkillId: SkillId = 'gold_harvest';
@@ -81,7 +90,7 @@ export class GameUI {
     this.store.onChange(() => {
       this.syncTopHud();
       this.renderSkillHotbar();
-      if (this.openDrawer) this.renderDrawer();
+      if (this.openDrawer && !this.editingName) this.renderDrawer();
     });
 
     this.mountShell();
@@ -100,6 +109,8 @@ export class GameUI {
   private bindKeyboardHotkeys(): void {
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
       if (e.key === '1' || e.key === '2' || e.key === '3') {
         const slot = (Number(e.key) - 1) as 0 | 1 | 2;
         this.engine.triggerActiveSkill(slot);
@@ -122,6 +133,7 @@ export class GameUI {
               <div class="portrait-box df-frame" id="btn-portrait-status" title="Abrir Status e Equipamentos">
                 <div class="portrait-orb" id="hud-portrait-orb"></div>
                 <span class="portrait-lvl" id="hud-hero-lvl">Nv.1</span>
+                <span class="red-dot hidden" id="portrait-red-dot"></span>
               </div>
               <div class="tapered-bars">
                 <div class="tbar-row">
@@ -146,7 +158,8 @@ export class GameUI {
                 <span class="res-badge gem" id="hud-dust">${uiIco('shard', 11)}<span id="hud-dust-val">0</span></span>
                 <span class="res-badge sp" id="hud-sp">${uiIco('sp', 11)}<span id="hud-sp-val">0</span></span>
                 <button class="tiny-tool" id="btn-speed">1x</button>
-                <button class="tiny-tool" id="btn-mute" title="Alternar Áudio">${uiIco('sound_on', 12)}</button>
+                <button class="tiny-tool" id="btn-mute" title="Silenciar / Ativar Áudio">${uiIco(this.audio.muted ? 'sound_off' : 'sound_on', 12)}</button>
+                <button class="tiny-tool" id="btn-settings" title="Configurações e Volume">${uiIco('settings', 12)}</button>
                 <button class="tiny-tool hidden" id="btn-exit-mode" title="Voltar ao Farm PvE" style="border-color:#8e2323">${uiIco('return', 12)}</button>
               </div>
             </div>
@@ -154,6 +167,15 @@ export class GameUI {
 
           <div class="hud-meta-strip" id="hud-meta-strip"></div>
         </div>
+
+        <!-- FAIXA INTERATIVA DE PRÓXIMO PASSO (CLICÁVEL PARA IR DIRETO À AÇÃO) -->
+        <button class="guide-strip" id="guide-strip" title="Toque para ir direto à atualização">
+          <span class="guide-strip-left">
+            <span class="red-dot-inline" id="guide-strip-dot"></span>
+            <span class="guide-strip-text" id="guide-strip-text">Carregando objetivo...</span>
+          </span>
+          <span class="guide-strip-go" id="guide-strip-go">ABRIR &gt;</span>
+        </button>
 
         <div class="arena-stage">
           <canvas id="live-canvas"></canvas>
@@ -171,22 +193,22 @@ export class GameUI {
         </div>
 
         <div class="bottom-dock">
-          <button class="dock-btn" data-drawer="status">
-            <span class="ico">${uiIco('tab_status', 16)}</span><span>STATUS</span>
+          <button class="dock-btn" data-drawer="status" id="dock-status">
+            <span class="ico">${uiIco('profile', 16)}</span><span>PERFIL</span>
           </button>
-          <button class="dock-btn" data-drawer="build">
+          <button class="dock-btn" data-drawer="build" id="dock-build">
             <span class="ico">${uiIco('tab_build', 16)}</span><span>BUILD</span>
           </button>
-          <button class="dock-btn" data-drawer="gems">
+          <button class="dock-btn" data-drawer="gems" id="dock-gems">
             <span class="ico">${uiIco('tab_gems', 16)}</span><span>GEMAS</span>
           </button>
           <button class="dock-btn" data-drawer="skills" id="dock-skills">
             <span class="ico">${uiIco('tab_skills', 16)}</span><span>SKILLS</span>
           </button>
-          <button class="dock-btn" data-drawer="shop">
+          <button class="dock-btn" data-drawer="shop" id="dock-shop">
             <span class="ico">${uiIco('tab_shop', 16)}</span><span>LOJA</span>
           </button>
-          <button class="dock-btn" data-drawer="coliseum">
+          <button class="dock-btn" data-drawer="coliseum" id="dock-coliseum">
             <span class="ico">${uiIco('tab_coliseum', 16)}</span><span>COLISEU</span>
           </button>
         </div>
@@ -216,6 +238,12 @@ export class GameUI {
       if (b) b.innerHTML = uiIco(this.audio.muted ? 'sound_off' : 'sound_on', 12);
     });
 
+    document.getElementById('btn-settings')?.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.playClick();
+      this.showSettingsModal();
+    });
+
     document.getElementById('btn-exit-mode')?.addEventListener('click', () => {
       this.audio.unlock();
       this.audio.playClick();
@@ -225,6 +253,20 @@ export class GameUI {
 
     document.getElementById('btn-close-drawer')?.addEventListener('click', () => {
       this.toggleDrawer(null);
+    });
+
+    document.getElementById('guide-strip')?.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.playClick();
+      const guide = this.computeNextGuide();
+      if (guide.preselectSlot) {
+        this.buildSlotFilter = guide.preselectSlot;
+        this.selectedItemUid = guide.preselectItemUid ?? null;
+      }
+      if (guide.preselectSkill) {
+        this.selectedSkillId = guide.preselectSkill;
+      }
+      this.toggleDrawer(guide.targetDrawer);
     });
 
     this.shell.querySelectorAll<HTMLButtonElement>('[data-drawer]').forEach((btn) => {
@@ -254,13 +296,13 @@ export class GameUI {
         .map(
           (sk, idx) => `
             <div class="skill-slot-wrap">
-              <button class="active-skill-btn ready" id="sk-btn-${idx}" data-cast-skill="${idx}" title="${sk.name}: ${sk.description}">
+              <button class="active-skill-btn ready ${sk.isSynergy ? 'synergy-glow' : ''}" id="sk-btn-${idx}" data-cast-skill="${idx}" title="${sk.name}: ${sk.description}">
                 <div class="skill-art-clip">
                   <img class="skill-art-img" src="${getActiveSkillIconUrl(sk.id)}" alt="${sk.shortName}" draggable="false" />
                   <div class="skill-cd-mask" id="sk-mask-${idx}" style="height:0%"></div>
                   <span class="skill-cd-big" id="sk-cd-${idx}"></span>
                 </div>
-                <span class="skill-keybind">${idx + 1}</span>
+                <span class="skill-keybind" style="color:${sk.isSynergy ? '#ffe885' : '#ffffff'}">${idx + 1}</span>
               </button>
               <span class="skill-slot-lbl" style="color:${sk.color}">${sk.shortName}</span>
             </div>
@@ -329,11 +371,185 @@ export class GameUI {
 
     if (!kind) {
       sheet.classList.add('hidden');
+      this.syncNotificationsAndGuide();
       return;
     }
 
+    if (kind === 'shop') this.store.markShopVisited();
+    if (kind === 'coliseum') this.store.markColiseumVisited();
+
     sheet.classList.remove('hidden');
     this.renderDrawer();
+    this.syncNotificationsAndGuide();
+  }
+
+  private computeNextGuide(): {
+    urgent: boolean;
+    text: string;
+    cta: string;
+    targetDrawer: DrawerKind;
+    preselectSlot?: EquipSlot;
+    preselectItemUid?: string;
+    preselectSkill?: SkillId;
+  } {
+    const d = this.store.data;
+    const b = this.store.getBadgeState();
+
+    // 1. Nova Alma Lendária ou item novo no inventário
+    const unseenSoul = d.inventory.find((i) => i.slot === 'soul' && this.store.unseenItemUids.has(i.uid));
+    if (unseenSoul) {
+      return {
+        urgent: true,
+        text: `Nova Alma Lendária: ${unseenSoul.name}!`,
+        cta: 'EQUIPAR',
+        targetDrawer: 'build',
+        preselectSlot: 'soul',
+        preselectItemUid: unseenSoul.uid,
+      };
+    }
+
+    // 2. Desbloquear Ouro PvE se ainda bloqueado e tiver pontos
+    if ((d.skills.gold_harvest ?? 0) === 0 && d.skillPoints > 0) {
+      if ((d.skills.vitality ?? 0) === 0) {
+        return {
+          urgent: true,
+          text: `${d.skillPoints} Ponto(s)! Upe Vitalidade para liberar Ouro PvE`,
+          cta: 'SKILLS',
+          targetDrawer: 'skills',
+          preselectSkill: 'vitality',
+        };
+      }
+      return {
+        urgent: true,
+        text: 'Libere Colheita de Ouro para mobs droparem Ouro!',
+        cta: 'SKILLS',
+        targetDrawer: 'skills',
+        preselectSkill: 'gold_harvest',
+      };
+    }
+
+    // 3. Gema livre pronta para encaixar em slot vazio da arma
+    if (b.gemsEmptySocketWithFreeGem) {
+      return {
+        urgent: true,
+        text: 'Você tem uma Gema livre! Encaixe na sua arma',
+        cta: 'GEMAS',
+        targetDrawer: 'gems',
+      };
+    }
+
+    // 4. Fusão de 3 gemas pronta
+    if (b.gemsCanFuse) {
+      return {
+        urgent: true,
+        text: '3 Gemas iguais prontas para Fusão de Tier!',
+        cta: 'FUNDIR',
+        targetDrawer: 'gems',
+      };
+    }
+
+    // 5. Novo item obtido ou slot vazio equipável
+    if (b.build > 0) {
+      const slotOrder: EquipSlot[] = ['soul', 'grimoire', 'weapon', 'armor', 'ring', 'amulet'];
+      const slot = slotOrder.find((s) => b.buildSlots[s] > 0) ?? 'weapon';
+      const firstUnseen = d.inventory.find((i) => i.slot === slot && this.store.unseenItemUids.has(i.uid));
+      return {
+        urgent: true,
+        text: firstUnseen ? `Novo item: ${firstUnseen.name}!` : 'Equipamento pronto para equipar no Arsenal!',
+        cta: 'BUILD',
+        targetDrawer: 'build',
+        preselectSlot: slot,
+        preselectItemUid: firstUnseen?.uid,
+      };
+    }
+
+    // 6. Pontos de Talento livres
+    if (d.skillPoints > 0) {
+      return {
+        urgent: true,
+        text: `${d.skillPoints} Ponto(s) de Talento prontos para distribuir!`,
+        cta: 'SKILLS',
+        targetDrawer: 'skills',
+      };
+    }
+
+    // 7. Fragmentos para lapidar gema
+    if (b.gemsCanCraft) {
+      return {
+        urgent: true,
+        text: `${d.gemDust} Fragmentos! Lapide uma nova Gema`,
+        cta: 'GEMAS',
+        targetDrawer: 'gems',
+      };
+    }
+
+    // 8. Ouro suficiente para novo Baú na loja
+    if (b.shop > 0) {
+      return {
+        urgent: true,
+        text: `${d.gold} Ouro disponível! Abra um Baú no Mercador`,
+        cta: 'LOJA',
+        targetDrawer: 'shop',
+      };
+    }
+
+    // 9. Boss Final do Coliseu ou dica de XP
+    if (d.tournament.currentRound >= COLISEUM_ROUNDS) {
+      return {
+        urgent: true,
+        text: `Boss Final do Coliseu D${d.tournament.difficulty} pronto! Vença pela Alma`,
+        cta: 'COLISEU',
+        targetDrawer: 'coliseum',
+      };
+    }
+
+    return {
+      urgent: b.coliseum > 0,
+      text: `Coliseu D${d.tournament.difficulty} (R${d.tournament.currentRound}/5) — Ganhe XP e Almas Lendárias`,
+      cta: 'COLISEU',
+      targetDrawer: 'coliseum',
+    };
+  }
+
+  private syncNotificationsAndGuide(): void {
+    const b = this.store.getBadgeState();
+
+    const applyDockBadge = (id: string, count: number, showNumber: boolean) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.querySelectorAll('.red-dot, .red-badge-num, .dock-dot').forEach((el) => el.remove());
+      if (count <= 0) return;
+
+      const badge = document.createElement('span');
+      if (showNumber) {
+        badge.className = 'red-badge-num';
+        badge.textContent = count > 9 ? '9+' : `${count}`;
+      } else {
+        badge.className = 'red-dot';
+        badge.style.top = '3px';
+        badge.style.right = '4px';
+      }
+      btn.appendChild(badge);
+    };
+
+    applyDockBadge('dock-status', b.status, false);
+    applyDockBadge('dock-build', b.build, true);
+    applyDockBadge('dock-gems', b.gems, true);
+    applyDockBadge('dock-skills', b.skills, true);
+    applyDockBadge('dock-shop', b.shop, false);
+    applyDockBadge('dock-coliseum', b.coliseum, false);
+
+    const portraitDot = document.getElementById('portrait-red-dot');
+    if (portraitDot) portraitDot.classList.toggle('hidden', b.status <= 0);
+
+    // Atualiza faixa interativa de próximo passo
+    const guide = this.computeNextGuide();
+    const gDot = document.getElementById('guide-strip-dot');
+    const gTxt = document.getElementById('guide-strip-text');
+    const gGo = document.getElementById('guide-strip-go');
+    if (gDot) gDot.style.display = guide.urgent ? 'inline-block' : 'none';
+    if (gTxt) gTxt.textContent = guide.text;
+    if (gGo) gGo.textContent = `${guide.cta} >`;
   }
 
   private showToast(msg: string): void {
@@ -354,10 +570,11 @@ export class GameUI {
     const d = this.store.data;
     const p1 = this.engine.p1;
     const pal = p1.element.palette;
+    const skinPal = getHeroSkin(d.activeSkin).bodyPalette;
 
     const orb = document.getElementById('hud-portrait-orb');
     if (orb) {
-      orb.style.background = `radial-gradient(circle at 32% 30%, ${pal.highlight}, ${pal.mid} 55%, ${pal.dark})`;
+      orb.style.background = `radial-gradient(circle at 32% 30%, ${skinPal.highlight}, ${skinPal.mid} 55%, ${skinPal.dark})`;
     }
 
     const setTxt = (id: string, txt: string) => {
@@ -391,18 +608,7 @@ export class GameUI {
       }
     }
     if (exitBtn) exitBtn.classList.toggle('hidden', this.engine.mode === 'farm');
-
-    const skDock = document.getElementById('dock-skills');
-    if (skDock) {
-      const hasDot = skDock.querySelector('.dock-dot');
-      if (d.skillPoints > 0 && !hasDot) {
-        const dot = document.createElement('span');
-        dot.className = 'dock-dot';
-        skDock.appendChild(dot);
-      } else if (d.skillPoints === 0 && hasDot) {
-        hasDot.remove();
-      }
-    }
+    this.syncNotificationsAndGuide();
 
     const meta = document.getElementById('hud-meta-strip');
     if (!meta) return;
@@ -428,9 +634,12 @@ export class GameUI {
       const pips = [1, 2, 3, 4]
         .map((n) => `<span class="wave-pip ${n === 4 ? 'boss' : ''} ${w >= n ? 'done' : ''}"></span>`)
         .join('');
+      const synTag = p1.loadout.synergyName
+        ? ` · <span style="color:${p1.loadout.synergyColor}">${p1.loadout.synergyName.split(' ')[0]}</span>`
+        : '';
       meta.innerHTML = `
         <span style="display:inline-flex;align-items:center;gap:4px;color:${pal.light}">
-          ${elemIco(p1.elementId, 11)} ${p1.loadout.weaponName} +${p1.loadout.weaponUpgrade} · ${uiIco('power', 11)} ${this.store.getBuildPower()}
+          ${elemIco(p1.elementId, 11)} ${p1.loadout.weaponName} +${p1.loadout.weaponUpgrade}${synTag} · ${uiIco('power', 11)} ${this.store.getBuildPower()}
         </span>
         <div class="wave-pips">
           <span>${this.engine.mode === 'gem_mine' ? 'GEODOS' : w === 4 ? 'CHEFE' : `ONDA ${w}/3`}</span>
@@ -447,7 +656,7 @@ export class GameUI {
     const body = document.getElementById('drawer-body')!;
 
     if (this.openDrawer === 'status') {
-      titleEl.innerHTML = `${uiIco('tab_status', 14)} STATUS & EQUIPAMENTOS`;
+      titleEl.innerHTML = `${uiIco('profile', 14)} PERFIL & PODER DE BATALHA`;
       this.renderStatusDrawer(body);
     } else if (this.openDrawer === 'build') {
       titleEl.innerHTML = `${uiIco('tab_build', 14)} ARSENAL, ALMAS & FORJA (+12)`;
@@ -467,15 +676,299 @@ export class GameUI {
     }
   }
 
-  // --- GAVETA 1: REFERÊNCIA #3 (PAPERDOLL MMORPG + BP + SLOTS +12 + SOC. + FICHA COMPLETA) ---
+  // --- GAVETA 1: PERFIL DO JOGADOR (NOME + SOMA EXATA DE BP + SINERGIA) & EQUIPAMENTOS 6 SLOTS ---
 
   private renderStatusDrawer(body: HTMLElement): void {
     const d = this.store.data;
     const l = this.store.computePlayerLoadout();
     const el = getElement(l.elementId);
     const eq = d.equipped;
+    const bpData = this.store.getBattlePowerBreakdown();
+    const synergy = this.store.getActiveSynergy();
+    const badges = this.store.getBadgeState();
 
+    const subTabsHtml = `
+      <div class="subtabs-4">
+        <button class="df-btn small ${this.profileSubTab === 'profile' ? 'gold' : ''}" data-prof-tab="profile">
+          ${uiIco('profile', 11)} PERFIL
+        </button>
+        <button class="df-btn small ${this.profileSubTab === 'classes' ? 'gold' : ''}" data-prof-tab="classes">
+          ${uiIco('tab_build', 11)} CLASSES
+        </button>
+        <button class="df-btn small ${this.profileSubTab === 'skins' ? 'gold' : ''}" data-prof-tab="skins">
+          ${uiIco('skins', 11)} SKINS
+        </button>
+        <button class="df-btn small ${this.profileSubTab === 'equip' ? 'gold' : ''}" data-prof-tab="equip">
+          ${uiIco('tab_status', 11)} EQUIP
+        </button>
+      </div>
+    `;
+
+    const bindProfileSubTabs = () => {
+      body.querySelectorAll<HTMLButtonElement>('[data-prof-tab]').forEach((b) => {
+        b.addEventListener('click', () => {
+          this.profileSubTab = b.dataset.profTab as 'profile' | 'classes' | 'skins' | 'equip';
+          this.editingName = false;
+          this.audio.playClick();
+          this.renderDrawer();
+        });
+      });
+    };
+
+    // === SUB-ABA: CLASSES (CONJURADOR, GUERREIRO, ATIRADOR, ASSASSINO) ===
+    if (this.profileSubTab === 'classes') {
+      const curCls = d.heroClass;
+      body.innerHTML = `
+        ${subTabsHtml}
+        <div class="drawer-hint">Troque de Classe a qualquer momento! Seus equipamentos, Grimório e Poder de Batalha (BP) permanecem intactos.</div>
+        <div class="list-stack">
+          ${HERO_CLASSES.map((c) => {
+            const active = c.id === curCls;
+            return `
+              <div class="df-frame class-card ${active ? 'active' : ''}" style="border-color:${active ? c.color : '#4c3f30'}">
+                <div class="class-head">
+                  <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                    <div class="skin-preview-box" style="width:36px;height:36px;border-color:${c.color}">
+                      ${classIco(c.id, 28)}
+                    </div>
+                    <div style="min-width:0">
+                      <div class="df-serif" style="font-size:10px;color:${c.color};font-weight:700">${c.name} · <span style="font-size:7.5px;color:#cfc6b8">${c.title}</span></div>
+                      <div style="font-size:7px;color:#ffe37d">${c.bonusesText}</div>
+                    </div>
+                  </div>
+                  <button class="df-btn small ${active ? 'emerald' : 'gold'}" data-pick-class="${c.id}" ${active ? 'disabled' : ''}>
+                    ${active ? 'ATIVA' : 'USAR'}
+                  </button>
+                </div>
+                <div style="font-size:7px;color:#cfc6b8;line-height:1.35">${c.description}</div>
+                <div class="class-skills-mini">
+                  ${c.skillSummary.map((s, idx) => `<span class="class-skill-pill">[${idx + 1}] ${s}</span>`).join('')}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+
+      bindProfileSubTabs();
+      body.querySelectorAll<HTMLButtonElement>('[data-pick-class]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const nextCls = b.dataset.pickClass as HeroClassId;
+          this.selectedItemUid = null;
+          this.store.setHeroClass(nextCls);
+          this.engine.syncLiveBuild();
+          this.renderSkillHotbar();
+          this.audio.playUltimate();
+          this.showToast(`Classe alterada para ${getHeroClass(nextCls).name.toUpperCase()}!`);
+        });
+      });
+      return;
+    }
+
+    // === SUB-ABA: SKINS DO JOGADOR ===
+    if (this.profileSubTab === 'skins') {
+      const gold = d.gold;
+      body.innerHTML = `
+        ${subTabsHtml}
+        <div class="drawer-hint">Personalize o visual do seu personagem na arena! Skins mudam elmo, asas, auréola e aura ao vivo.</div>
+        <div class="skin-grid">
+          ${HERO_SKINS.map((sk) => {
+            const unlocked = this.store.isSkinUnlocked(sk.id);
+            const eqSkin = d.activeSkin === sk.id;
+            const canBuy = !unlocked && gold >= sk.costGold;
+            return `
+              <div class="df-frame skin-card ${eqSkin ? 'equipped' : ''}" style="border-color:${eqSkin ? sk.color : '#4c3f30'}">
+                <div class="skin-preview-box" style="border-color:${sk.color}">
+                  ${skinIco(sk.id, 34)}
+                </div>
+                <div class="df-serif" style="font-size:8.5px;color:${sk.color};font-weight:700">${sk.name}</div>
+                <div style="font-size:6.5px;color:#9e9384">${sk.rarityLabel.toUpperCase()}</div>
+                <div style="font-size:6.5px;color:#cfc6b8;line-height:1.3;flex:1">${sk.description}</div>
+                ${sk.freeUnlockHint && !unlocked ? `<div style="font-size:6px;color:#dfbe82">${sk.freeUnlockHint}</div>` : ''}
+                <button
+                  class="df-btn small ${eqSkin ? '' : unlocked ? 'emerald' : 'gold'}"
+                  style="width:100%"
+                  data-pick-skin="${sk.id}"
+                  ${eqSkin || (!unlocked && !canBuy) ? 'disabled' : ''}
+                >
+                  ${eqSkin ? 'EQUIPADA' : unlocked ? 'EQUIPAR' : `${uiIco('gold', 10)} ${sk.costGold}`}
+                </button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+
+      bindProfileSubTabs();
+      body.querySelectorAll<HTMLButtonElement>('[data-pick-skin]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const skinId = b.dataset.pickSkin as HeroSkinId;
+          const res = this.store.buyOrEquipSkin(skinId);
+          if (res.ok) {
+            this.engine.syncLiveBuild();
+            this.audio.playUltimate();
+          }
+          this.showToast(res.msg);
+        });
+      });
+      return;
+    }
+
+    if (this.profileSubTab === 'profile') {
+      const curClsDef = getHeroClass(d.heroClass);
+      const curSkinDef = getHeroSkin(d.activeSkin);
+      const skinPal = curSkinDef.bodyPalette;
+      const nextXp = getXpForNextLevel(d.heroLevel);
+      const wItem = this.store.getEquippedWeapon();
+      const grimItem = this.store.getItem(eq.grimoireUid);
+      const grimEl = grimItem?.element ? getElement(grimItem.element) : null;
+      const offLabel =
+        d.heroClass === 'guerreiro'
+          ? 'MÃO SEC.'
+          : d.heroClass === 'atirador'
+          ? 'ALJAVA / LUN.'
+          : d.heroClass === 'assassino'
+          ? 'SECUNDÁRIA'
+          : 'GRIMÓRIO';
+
+      const synergyHtml = synergy
+        ? `
+          <div class="df-frame synergy-card" style="border-color:${synergy.color}">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span class="df-serif" style="font-size:9px;color:${synergy.color};font-weight:700;display:inline-flex;align-items:center;gap:5px">
+                ${uiIco('synergy', 14)} SINERGIA: ${synergy.name.toUpperCase()}
+              </span>
+              <button class="df-btn small" id="btn-jump-grimoire" style="padding:2px 6px;font-size:7.5px">TROCAR</button>
+            </div>
+            <div class="synergy-formula">
+              <span class="synergy-pill" style="border-color:${el.palette.mid}">
+                ${d.heroClass === 'conjurador' ? elemIco(l.elementId, 12) : itemIco(wItem, 13)} ${d.heroClass === 'conjurador' ? el.shortName : (wItem.archetype ?? 'Arma').toUpperCase()}
+              </span>
+              <span style="color:#dfbe82">+</span>
+              <span class="synergy-pill" style="border-color:${grimEl?.palette.mid ?? '#594b3b'}">
+                ${grimItem ? (d.heroClass === 'conjurador' && grimItem.element ? elemIco(grimItem.element, 12) : itemIco(grimItem, 13)) : ''} ${d.heroClass === 'conjurador' ? (grimEl?.shortName ?? '—') : (grimItem?.name.split(' ')[0] ?? '—')}
+              </span>
+              <span style="color:#dfbe82">=</span>
+              <span class="synergy-pill" style="border-color:${synergy.color};color:${synergy.color}">
+                ${synergy.shortName.toUpperCase()}
+              </span>
+            </div>
+            <div style="font-size:7.5px;color:#e8cfa0">
+              Passiva: <strong style="color:${synergy.secondaryColor}">${synergy.subAbilityName}</strong> — <span style="color:#cfc6b8">${synergy.subAbilityDesc}</span>
+            </div>
+            <div style="font-size:7.5px;color:#cfc6b8;display:flex;align-items:center;gap:5px">
+              ${activeSkillIco(synergy.fusedSkill.id, 18)}
+              <span>Skill Fundida [3]: <strong style="color:${synergy.color}">${synergy.fusedSkill.name}</strong></span>
+            </div>
+          </div>
+        `
+        : `
+          <div class="df-frame synergy-card">
+            <div class="df-serif" style="font-size:9px;color:#dfbe82;font-weight:700">SINERGIA INATIVA</div>
+            <div style="font-size:7.5px;color:#9e9384">Equipe um item de ${offLabel} na aba BUILD para ativar sua Sinergia de Classe!</div>
+            <button class="df-btn small gold" id="btn-jump-grimoire">EQUIPAR ${offLabel}</button>
+          </div>
+        `;
+
+      const bpRowsHtml = bpData.rows
+        .map(
+          (r) => `
+            <div class="bp-sum-row">
+              <span style="display:inline-flex;align-items:center;gap:5px;color:#cfc6b8">
+                ${r.item ? itemIco(r.item, 15) : r.slot === 'gems' ? uiIco('tab_gems', 14) : slotPlaceholderIco(r.slot, 14)}
+                <span><strong style="color:#e8cfa0">${r.slot === 'grimoire' && d.heroClass !== 'conjurador' ? 'Mão Sec.' : r.label}:</strong> ${r.itemName}</span>
+              </span>
+              <strong style="color:${r.bp > 0 ? '#ffe37d' : '#6e655c'}">+${r.bp} BP</strong>
+            </div>
+          `
+        )
+        .join('');
+
+      body.innerHTML = `
+        ${subTabsHtml}
+
+        <div class="df-frame profile-hero-card">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+            <div class="rpg-hero-sphere" style="width:36px;height:36px;flex-shrink:0;background:radial-gradient(circle at 32% 30%,${skinPal.highlight},${skinPal.mid} 55%,${skinPal.dark})"></div>
+            <div style="min-width:0;flex:1">
+              ${
+                this.editingName
+                  ? `<div class="profile-name-row">
+                       <input class="profile-name-input" id="input-player-name" maxlength="18" value="${d.playerName}" />
+                       <button class="df-btn small emerald" id="btn-save-name" style="padding:2px 6px;font-size:7.5px">OK</button>
+                     </div>`
+                  : `<div class="profile-name-row">
+                       <span class="df-serif" style="font-size:12px;color:#fff2d4;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${d.playerName}</span>
+                       <button class="tiny-tool" id="btn-edit-name" style="font-size:6.5px;min-height:16px">EDITAR</button>
+                     </div>`
+              }
+              <div style="font-size:7.5px;color:#a9b8c7;margin-top:2px">
+                <strong style="color:${curClsDef.color}">${curClsDef.name}</strong> · Nv.<strong style="color:#dfbe82">${d.heroLevel}</strong> · XP ${d.heroXp}/${nextXp}
+              </div>
+              <div style="font-size:7px;color:#9e9384;margin-top:2px">
+                Skin: <span style="color:${curSkinDef.color}">${curSkinDef.name}</span> · Abates: ${d.totalKills}
+              </div>
+            </div>
+          </div>
+
+          <div class="profile-bp-crest">
+            <div class="profile-bp-label">PODER DE BATALHA</div>
+            <div class="profile-bp-val">${bpData.total}</div>
+          </div>
+        </div>
+
+        ${synergyHtml}
+
+        <div class="df-frame bp-sum-table">
+          <div style="font-size:7.5px;color:#dfbe82;margin-bottom:2px;font-family:'Cinzel',serif;font-weight:700">
+            SOMA DO PODER DE BATALHA (ITENS EQUIPADOS)
+          </div>
+          ${bpRowsHtml}
+          <div class="bp-sum-row total">
+            <strong>PODER DE BATALHA TOTAL</strong>
+            <strong>${bpData.total} BP</strong>
+          </div>
+        </div>
+      `;
+
+      bindProfileSubTabs();
+      body.querySelector('#btn-edit-name')?.addEventListener('click', () => {
+        this.editingName = true;
+        this.renderDrawer();
+        const inp = body.querySelector<HTMLInputElement>('#input-player-name');
+        inp?.focus();
+        inp?.select();
+      });
+      const saveName = () => {
+        const inp = body.querySelector<HTMLInputElement>('#input-player-name');
+        this.editingName = false;
+        if (inp) this.store.setPlayerName(inp.value);
+        this.audio.playHeal();
+        this.renderDrawer();
+        this.showToast(`Nome atualizado: ${this.store.data.playerName}`);
+      };
+      body.querySelector('#btn-save-name')?.addEventListener('click', saveName);
+      body.querySelector<HTMLInputElement>('#input-player-name')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveName();
+        } else if (e.key === 'Escape') {
+          this.editingName = false;
+          this.renderDrawer();
+        }
+      });
+      body.querySelector('#btn-jump-grimoire')?.addEventListener('click', () => {
+        this.buildSlotFilter = 'grimoire';
+        this.selectedItemUid = null;
+        this.audio.playClick();
+        this.toggleDrawer('build');
+      });
+      return;
+    }
+
+    // === SUB-ABA 2: PAPERDOLL MMORPG 6 SLOTS + FICHA DE ATRIBUTOS ===
     const wItem = this.store.getItem(eq.weaponUid);
+    const gItem = this.store.getItem(eq.grimoireUid);
     const aItem = this.store.getItem(eq.armorUid);
     const rItem = this.store.getItem(eq.ringUid);
     const mItem = this.store.getItem(eq.amuletUid);
@@ -483,8 +976,10 @@ export class GameUI {
 
     const renderRpgSlot = (slot: EquipSlot, label: string, item: OwnedItem | null) => {
       const col = item ? RARITY_META[item.rarity].color : '#4c3f30';
+      const hasAlert = !item && badges.buildSlots[slot] > 0;
       return `
         <button class="rpg-slot-box ${item ? '' : 'empty'}" style="border-color:${col}" data-jump-slot="${slot}" title="Abrir ${label}">
+          ${hasAlert ? `<span class="red-dot"></span>` : ''}
           ${item ? `<span class="rpg-plus-badge">+${item.upgrade}</span>` : ''}
           ${item ? itemIco(item, 26) : slotPlaceholderIco(slot, 22)}
           <span class="rpg-slot-tag">${label}</span>
@@ -497,8 +992,10 @@ export class GameUI {
       for (let i = 0; i < wItem.gemSlots; i++) {
         const gUid = wItem.socketedGemUids[i];
         const gem = gUid ? this.store.getGem(gUid) : null;
+        const sockAlert = !gem && badges.gemsEmptySocketWithFreeGem;
         socBoxes.push(`
-          <button class="rpg-soc-box" style="border-color:${gem ? GEM_CATALOG[gem.kind].color : '#4c3f30'}" data-jump-gems="1" title="Abrir Gemas">
+          <button class="rpg-soc-box" style="position:relative;border-color:${gem ? GEM_CATALOG[gem.kind].color : '#4c3f30'}" data-jump-gems="1" title="Abrir Gemas">
+            ${sockAlert ? `<span class="red-dot"></span>` : ''}
             ${gem ? gemIco(gem.kind, gem.tier, 14) : uiIco('socket_empty', 12)}
             <span>${gem ? `T${gem.tier}` : 'Soc.'}</span>
           </button>
@@ -508,15 +1005,26 @@ export class GameUI {
 
     const activeSkills = this.engine.getActiveSkills();
     const nextXp = getXpForNextLevel(d.heroLevel);
-    const bp = this.store.getBuildPower();
+    const bp = bpData.total;
+    const skinPal = getHeroSkin(d.activeSkin).bodyPalette;
+    const offShort =
+      d.heroClass === 'guerreiro'
+        ? 'SEC'
+        : d.heroClass === 'atirador'
+        ? 'ALJ'
+        : d.heroClass === 'assassino'
+        ? 'SEC'
+        : 'GRIM';
 
     body.innerHTML = `
+      ${subTabsHtml}
+
       <div class="rpg-char-sheet">
-        <!-- ESQUERDA: PAPERDOLL + BP + EQUIPAMENTOS COM +12 + SOC. -->
+        <!-- ESQUERDA: PAPERDOLL SIMÉTRICO 6 SLOTS + BP + SOC. -->
         <div class="rpg-paperdoll-pane df-frame">
           <div class="rpg-pd-topbar">
             <span class="bp-emblem">${uiIco('power', 11)} BP ${bp}</span>
-            <span class="rpg-hero-title">Conjurador</span>
+            <span class="rpg-hero-title">${d.playerName}</span>
           </div>
 
           <div class="rpg-pd-body">
@@ -527,24 +1035,21 @@ export class GameUI {
             </div>
 
             <div class="rpg-hero-pedestal">
-              <div class="rpg-hero-aura" style="background:radial-gradient(circle, ${el.palette.mid}44 0%, transparent 72%)">
-                <div class="rpg-hero-sphere" style="background:radial-gradient(circle at 32% 30%,${el.palette.highlight},${el.palette.mid} 55%,${el.palette.dark})"></div>
+              <div class="rpg-hero-aura" style="background:radial-gradient(circle, ${(synergy?.color ?? skinPal.mid)}44 0%, transparent 72%)">
+                <div class="rpg-hero-sphere" style="background:radial-gradient(circle at 32% 30%,${skinPal.highlight},${skinPal.mid} 55%,${skinPal.dark})"></div>
               </div>
               <div class="rpg-pedestal-base"></div>
-              <span class="rpg-elem-pill" style="border-color:${el.palette.mid}">
-                ${elemIco(l.elementId, 11)}
-                <span style="color:${el.palette.light}">${el.shortName}</span>
+              <span class="rpg-elem-pill" style="border-color:${synergy?.color ?? skinPal.light}">
+                ${uiIco('synergy', 10)}
+                <span style="color:${synergy?.color ?? skinPal.light}">${synergy ? synergy.shortName : getHeroClass(d.heroClass).name}</span>
               </span>
-              <span style="font-size:6.5px;color:#9e9384">${l.archetype.toUpperCase()}</span>
+              <span style="font-size:6.5px;color:#9e9384">${getHeroClass(d.heroClass).name.toUpperCase()}</span>
             </div>
 
             <div class="rpg-pd-col">
+              ${renderRpgSlot('grimoire', offShort, gItem)}
               ${renderRpgSlot('soul', 'ALMA', sItem)}
               ${renderRpgSlot('amulet', 'AMUL', mItem)}
-              <button class="rpg-slot-box" style="border-color:#7f6849" data-jump-coliseum="1" title="Torneio do Coliseu">
-                ${uiIco('tab_coliseum', 22)}
-                <span class="rpg-slot-tag">D${d.tournament.difficulty}</span>
-              </button>
             </div>
           </div>
 
@@ -591,17 +1096,16 @@ export class GameUI {
         </div>
       </div>
 
-      <!-- SKILLS ATIVAS DA ARMA EQUIPADA -->
       <div class="df-frame" style="padding:6px 7px">
         <div style="font-size:7px;color:#dfbe82;margin-bottom:5px;display:flex;justify-content:space-between">
-          <span>TECNICAS ATIVAS DA ARMA</span>
+          <span>TECNICAS ATIVAS ${synergy ? `(${synergy.name.toUpperCase()})` : 'DA ARMA'}</span>
           <span style="color:#9e9384">TECLAS [1] [2] [3]</span>
         </div>
         <div class="rpg-skill-preview-row">
           ${activeSkills
             .map(
               (s, idx) => `
-                <div class="rpg-skill-preview-card">
+                <div class="rpg-skill-preview-card" style="${s.isSynergy ? `border-color:${s.color}` : ''}">
                   ${activeSkillIco(s.id, 24)}
                   <div style="min-width:0">
                     <div style="font-size:7px;color:${s.color};font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">[${idx + 1}] ${s.shortName}</div>
@@ -614,6 +1118,8 @@ export class GameUI {
         </div>
       </div>
     `;
+
+    bindProfileSubTabs();
 
     body.querySelectorAll<HTMLButtonElement>('[data-jump-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -631,11 +1137,6 @@ export class GameUI {
       });
     });
 
-    body.querySelector('[data-jump-coliseum]')?.addEventListener('click', () => {
-      this.audio.playClick();
-      this.toggleDrawer('coliseum');
-    });
-
     body.querySelector('#btn-floor-prev')?.addEventListener('click', () => {
       this.store.setFloor(this.store.data.floor - 1);
       this.engine.startInfiniteFarm();
@@ -647,12 +1148,17 @@ export class GameUI {
     });
   }
 
-  // --- GAVETA 2: BUILD (5 SLOTS: ARMA, ARMADURA, ANEL, AMULETO, ALMA) ---
+  // --- GAVETA 2: BUILD (6 SLOTS: ARMA, GRIMÓRIO, ARMADURA, ANEL, AMULETO, ALMA) ---
 
   private renderBuildDrawer(body: HTMLElement): void {
     const eq = this.store.data.equipped;
+    const badges = this.store.getBadgeState();
+    const cls = this.store.data.heroClass;
+    const offLbl =
+      cls === 'guerreiro' ? 'SEC' : cls === 'atirador' ? 'ALJ' : cls === 'assassino' ? 'SEC' : 'GRIM';
     const slots: { slot: EquipSlot; lbl: string; item: OwnedItem | null }[] = [
       { slot: 'weapon', lbl: 'ARMA', item: this.store.getItem(eq.weaponUid) },
+      { slot: 'grimoire', lbl: offLbl, item: this.store.getItem(eq.grimoireUid) },
       { slot: 'armor', lbl: 'ARMAD', item: this.store.getItem(eq.armorUid) },
       { slot: 'ring', lbl: 'ANEL', item: this.store.getItem(eq.ringUid) },
       { slot: 'amulet', lbl: 'AMUL', item: this.store.getItem(eq.amuletUid) },
@@ -661,7 +1167,7 @@ export class GameUI {
 
     const items = this.store.getItemsBySlot(this.buildSlotFilter);
     let sel = this.store.getItem(this.selectedItemUid);
-    if (!sel || sel.slot !== this.buildSlotFilter) {
+    if (!sel || sel.slot !== this.buildSlotFilter || !items.some((i) => i.uid === sel!.uid)) {
       sel = items[0] ?? null;
       this.selectedItemUid = sel?.uid ?? null;
     }
@@ -669,6 +1175,8 @@ export class GameUI {
     const emptyHint =
       this.buildSlotFilter === 'soul'
         ? 'Nenhuma Alma Lendária ainda! Conclua as 5 rodadas do Torneio do Coliseu para conquistar sua 1ª Alma.'
+        : this.buildSlotFilter === 'grimoire'
+        ? 'Sem Grimórios livres. Abra Baús ou visite a Loja para desbloquear novos Elementos Híbridos!'
         : 'Sem itens neste slot. Abra Baús no Mercador ou evolua Caçador de Baús na Árvore!';
 
     const inspectorHtml = sel
@@ -676,15 +1184,17 @@ export class GameUI {
       : `<div class="df-frame inspector"><div class="inspector-desc">${emptyHint}</div></div>`;
 
     body.innerHTML = `
-      <div class="slots-5">
+      <div class="slots-6">
         ${slots
           .map((s) => {
             const col = s.item ? RARITY_META[s.item.rarity].color : '#4c3f30';
+            const slotAlert = badges.buildSlots[s.slot] > 0;
             return `
               <button class="df-frame slot-tile ${this.buildSlotFilter === s.slot ? 'active' : ''}" style="border-color:${col}" data-b-slot="${s.slot}">
-                ${s.item ? itemIco(s.item, 22) : slotPlaceholderIco(s.slot, 22)}
-                <span style="font-size:6.5px;color:#9e9384">${s.lbl}</span>
-                <span style="font-size:7px;color:${col}">${s.item ? `+${s.item.upgrade}` : '—'}</span>
+                ${slotAlert ? `<span class="red-dot"></span>` : ''}
+                ${s.item ? itemIco(s.item, 20) : slotPlaceholderIco(s.slot, 20)}
+                <span style="font-size:6px;color:#9e9384">${s.lbl}</span>
+                <span style="font-size:6.5px;color:${col}">${s.item ? `+${s.item.upgrade}` : '—'}</span>
               </button>
             `;
           })
@@ -700,13 +1210,16 @@ export class GameUI {
             const rar = RARITY_META[it.rarity];
             const isEq = this.store.isEquipped(it.uid);
             const isSel = sel?.uid === it.uid;
+            const isNew = this.store.unseenItemUids.has(it.uid);
+            const bp = getItemBattlePower(it);
             const sub = it.element
-              ? `<span style="color:${getElement(it.element).palette.light}">${getElement(it.element).shortName}</span> · +${it.upgrade}`
+              ? `<span style="color:${getElement(it.element).palette.light}">${getElement(it.element).shortName}</span> · <span style="color:#ffe37d">BP ${bp}</span>`
               : it.soulTier
-              ? `Coliseu D${it.soulTier} · +${it.upgrade}`
-              : `${rar.label} · +${it.upgrade}`;
+              ? `Coliseu D${it.soulTier} · <span style="color:#ffe37d">BP ${bp}</span>`
+              : `${rar.label} · <span style="color:#ffe37d">BP ${bp}</span>`;
             return `
               <button class="df-frame item-card ${isSel ? 'sel' : ''}" style="border-color:${rar.color}" data-b-item="${it.uid}">
+                ${isNew ? `<span class="new-pill">NOVO</span>` : ''}
                 ${isEq ? `<span class="eq-tag">EQ</span>` : ''}
                 <div class="item-ico">
                   ${itemIco(it, 22)}
@@ -735,6 +1248,7 @@ export class GameUI {
     body.querySelectorAll<HTMLButtonElement>('[data-b-item]').forEach((b) => {
       b.addEventListener('click', () => {
         this.selectedItemUid = b.dataset.bItem!;
+        this.store.markItemSeen(this.selectedItemUid);
         this.audio.playClick();
         this.renderDrawer();
       });
@@ -747,9 +1261,10 @@ export class GameUI {
       this.engine.syncLiveBuild();
       this.renderSkillHotbar();
       this.audio.playHeal();
+      const syn = this.store.getActiveSynergy();
       this.showToast(
-        it?.element
-          ? `Elemento e Skills atualizados: ${getElement(it.element).name.toUpperCase()}`
+        (it?.slot === 'weapon' || it?.slot === 'grimoire') && syn
+          ? `Sinergia: ${syn.name.toUpperCase()} (${syn.fusedSkill.name})!`
           : `${it?.name ?? 'Item'} equipado!`
       );
     });
@@ -792,11 +1307,38 @@ export class GameUI {
     if (st.critChance) parts.push(`+${Math.round(st.critChance * 100)}% Crit`);
     if (st.extraProjectiles) parts.push(`+${st.extraProjectiles} Proj`);
 
-    const subLine = it.element
-      ? `Elemento: <strong style="color:${getElement(it.element).palette.light}">${getElement(it.element).name}</strong> (${it.archetype}) · Gemas: ${it.socketedGemUids.length}/${it.gemSlots}<br/>`
-      : it.slot === 'soul'
-      ? `<strong style="color:#dfbe82">Relíquia Exclusiva do Coliseu (Dificuldade ${it.soulTier})</strong><br/>`
+    const bp = getItemBattlePower(it);
+    const curCls = this.store.data.heroClass;
+    const curWeapon = this.store.getEquippedWeapon();
+    const curOff = this.store.getItem(this.store.data.equipped.grimoireUid);
+    const previewSyn =
+      it.slot === 'grimoire'
+        ? resolveClassSynergy(curCls, curWeapon, it)
+        : it.slot === 'weapon'
+        ? resolveClassSynergy(curCls, it, curOff)
+        : null;
+
+    const synPreviewLine = previewSyn
+      ? `<span style="color:${previewSyn.color}">Sinergia: <strong>${previewSyn.name}</strong> (${previewSyn.subAbilityName} · Skill [3]: ${previewSyn.fusedSkill.name})</span><br/>`
       : '';
+
+    const subLine =
+      it.slot === 'weapon' && it.element
+        ? `Classe: <strong style="color:${getHeroClass(it.heroClass ?? 'conjurador').color}">${getHeroClass(it.heroClass ?? 'conjurador').name}</strong> (${it.archetype}) · Gemas: ${it.socketedGemUids.length}/${it.gemSlots}<br/>${synPreviewLine}`
+        : it.slot === 'grimoire'
+        ? `Mão Secundária (<strong style="color:${getHeroClass(it.heroClass ?? 'conjurador').color}">${getHeroClass(it.heroClass ?? 'conjurador').name}</strong>)<br/>${synPreviewLine}`
+        : it.slot === 'soul'
+        ? `<strong style="color:#dfbe82">Relíquia Exclusiva do Coliseu (Dificuldade ${it.soulTier})</strong><br/>`
+        : '';
+
+    const isNewOrEmpty =
+      !isEq &&
+      (this.store.unseenItemUids.has(it.uid) ||
+        (it.slot === 'grimoire' && !this.store.data.equipped.grimoireUid) ||
+        (it.slot === 'armor' && !this.store.data.equipped.armorUid) ||
+        (it.slot === 'ring' && !this.store.data.equipped.ringUid) ||
+        (it.slot === 'amulet' && !this.store.data.equipped.amuletUid) ||
+        (it.slot === 'soul' && !this.store.data.equipped.soulUid));
 
     return `
       <div class="df-frame inspector" style="border-color:${rar.color}">
@@ -804,11 +1346,15 @@ export class GameUI {
           <span class="df-serif" style="color:${rar.color};display:inline-flex;align-items:center;gap:6px">
             ${itemIco(it, 20)} ${it.name} +${it.upgrade}/${MAX_WEAPON_UPGRADE}
           </span>
-          <span style="font-size:8px;color:${rar.color}">${rar.label.toUpperCase()}</span>
+          <span class="bp-chip">BP +${bp}</span>
         </div>
         <div class="inspector-desc">${subLine}${parts.join(' · ')}</div>
         <div class="inspector-btns">
-          ${!isEq ? `<button class="df-btn small emerald" id="btn-b-equip">EQUIPAR</button>` : `<button class="df-btn small" disabled>EQUIPADO</button>`}
+          ${
+            !isEq
+              ? `<button class="df-btn small emerald ${isNewOrEmpty ? 'attn-btn' : ''}" id="btn-b-equip">EQUIPAR${isNewOrEmpty ? `<span class="red-dot"></span>` : ''}</button>`
+              : `<button class="df-btn small" disabled>EQUIPADO</button>`
+          }
           <button class="df-btn small gold" id="btn-b-upg" ${it.upgrade >= MAX_WEAPON_UPGRADE || this.store.data.gold < upgCost ? 'disabled' : ''}>
             ${uiIco('anvil', 12)} FORJAR +1 (${upgCost} ${uiIco('gold', 10)})
           </button>
@@ -824,6 +1370,7 @@ export class GameUI {
     const weapon = this.store.getEquippedWeapon();
     const rar = RARITY_META[weapon.rarity];
     const fusibles = this.store.getFusibleGemGroups();
+    const badges = this.store.getBadgeState();
 
     const socketsHtml: string[] = [];
     for (let i = 0; i < weapon.gemSlots; i++) {
@@ -840,9 +1387,10 @@ export class GameUI {
         `);
       } else {
         socketsHtml.push(`
-          <div class="df-frame gem-socket" style="opacity:0.65">
+          <div class="df-frame gem-socket" style="opacity:0.85">
+            ${badges.gemsEmptySocketWithFreeGem ? `<span class="red-dot"></span>` : ''}
             <div>${uiIco('socket_empty', 20)}</div>
-            <div style="color:#9e9384">Slot ${i + 1}</div>
+            <div style="color:#9e9384">Slot ${i + 1} (Vazio)</div>
           </div>
         `);
       }
@@ -859,7 +1407,8 @@ export class GameUI {
                 <div class="row-sub">Combine 3 gemas iguais para evoluir o Tier</div>
               </div>
             </div>
-            <button class="df-btn small gold" data-fuse-kind="${fusibles[0].kind}" data-fuse-tier="${fusibles[0].tier}">
+            <button class="df-btn small gold attn-btn" data-fuse-kind="${fusibles[0].kind}" data-fuse-tier="${fusibles[0].tier}">
+              <span class="red-dot"></span>
               3x ${gemIco(fusibles[0].kind, fusibles[0].tier, 13)} &gt; T${fusibles[0].tier + 1}
             </button>
           </div>
@@ -870,8 +1419,11 @@ export class GameUI {
       .map((g) => {
         const gm = GEM_CATALOG[g.kind];
         const host = this.store.isGemSocketedAnywhere(g.uid);
+        const isNew = this.store.unseenGemUids.has(g.uid);
+        const canSocketFree = !host && badges.gemsEmptySocketWithFreeGem;
         return `
           <button class="df-frame item-card" style="border-color:${gm.color}" data-socket-gem="${g.uid}">
+            ${isNew ? `<span class="new-pill">NOVO</span>` : canSocketFree ? `<span class="red-dot"></span>` : ''}
             ${host ? `<span class="eq-tag">${host.uid === weapon.uid ? 'ARMA' : 'OUTRA'}</span>` : ''}
             <div class="item-ico">${gemIco(g.kind, g.tier, 22)}</div>
             <div class="item-info">
@@ -884,6 +1436,8 @@ export class GameUI {
       .join('');
 
     body.innerHTML = `
+      <div class="drawer-hint">Toque em uma gema abaixo para encaixar na arma; toque no slot acima para remover.</div>
+
       <div class="df-frame row-card">
         <div class="row-left">
           ${uiIco('pickaxe', 24)}
@@ -905,7 +1459,8 @@ export class GameUI {
             <div class="row-sub">Fragmentos: ${this.store.data.gemDust} · 3 iguais fundem p/ T2/T3</div>
           </div>
         </div>
-        <button class="df-btn small gold" id="btn-craft-gem" ${this.store.data.gemDust < GEM_CRAFT_COST ? 'disabled' : ''}>
+        <button class="df-btn small gold ${badges.gemsCanCraft ? 'attn-btn' : ''}" id="btn-craft-gem" ${this.store.data.gemDust < GEM_CRAFT_COST ? 'disabled' : ''}>
+          ${badges.gemsCanCraft ? `<span class="red-dot"></span>` : ''}
           ${uiIco('shard', 12)} ${GEM_CRAFT_COST}
         </button>
       </div>
@@ -919,6 +1474,8 @@ export class GameUI {
       <div class="df-rule"></div>
       <div class="card-grid-2">${gemsGridHtml || '<div class="row-sub">Nenhuma gema ainda.</div>'}</div>
     `;
+
+    this.store.unseenGemUids.clear();
 
     body.querySelector('#btn-start-mine')?.addEventListener('click', () => {
       this.audio.playUltimate();
@@ -985,10 +1542,12 @@ export class GameUI {
       const lvl = this.store.data.skills[id] ?? 0;
       const unlocked = this.store.isSkillUnlocked(id);
       const isSel = id === selected.id;
+      const canPointUp = unlocked && lvl < n.maxLevel && sp > 0 && id !== 'multishot';
       const stateCls = !unlocked ? 'locked' : lvl > 0 ? 'invested' : 'avail';
       return `
         <div style="display:flex;flex-direction:column;align-items:center">
           <button class="talent-node ${stateCls} ${isSel ? 'selected' : ''}" data-pick-skill="${id}" title="${n.name}">
+            ${canPointUp ? `<span class="red-dot"></span>` : ''}
             ${talentIco(id, 34)}
             <span class="talent-rank-badge">${lvl}/${n.maxLevel}</span>
           </button>
@@ -1068,7 +1627,8 @@ export class GameUI {
           <span style="color:#e8cfa0">Nv. ${selLvl} / ${selected.maxLevel}</span>
         </div>
         <div class="inspector-desc">${reqText}</div>
-        <button class="df-btn ${useFreeSp ? 'emerald' : 'gold'}" id="btn-upgrade-skill" ${!canBuy ? 'disabled' : ''}>
+        <button class="df-btn ${useFreeSp ? 'emerald attn-btn' : 'gold'}" id="btn-upgrade-skill" ${!canBuy ? 'disabled' : ''}>
+          ${useFreeSp ? `<span class="red-dot"></span>` : ''}
           ${
             selMaxed
               ? 'DOMÍNIO MÁXIMO'
@@ -1127,7 +1687,8 @@ export class GameUI {
               <div class="row-sub">${c.oddsText}</div>
             </div>
           </div>
-          <button class="df-btn small gold" data-open-chest="${c.id}" data-cost="${c.cost}" ${gold < c.cost ? 'disabled' : ''}>
+          <button class="df-btn small gold ${gold >= c.cost ? 'attn-btn' : ''}" data-open-chest="${c.id}" data-cost="${c.cost}" ${gold < c.cost ? 'disabled' : ''}>
+            ${gold >= c.cost ? `<span class="red-dot"></span>` : ''}
             ${uiIco('gold', 11)} ${c.cost}
           </button>
         </div>
@@ -1142,10 +1703,10 @@ export class GameUI {
         return `
           <div class="df-frame row-card" style="border-color:${rar.color}">
             <div class="row-left">
-              ${itemIco({ templateId: tpl.id, slot: tpl.slot, element: tpl.element, archetype: tpl.archetype }, 26)}
+              ${itemIco({ templateId: tpl.id, slot: tpl.slot, element: tpl.element, archetype: tpl.archetype, offhandKind: tpl.offhandKind }, 26)}
               <div>
                 <div class="row-title" style="color:${rar.color}">${tpl.name}</div>
-                <div class="row-sub">${rar.label}${el ? ` · ${el.name}` : ''} · ${rar.gemSlots} slot(s) gema</div>
+                <div class="row-sub">${rar.label}${el ? ` · ${el.name}` : ''}${tpl.slot === 'weapon' ? ` · ${rar.gemSlots} slot(s) gema` : ' · Mão Sec.'}</div>
               </div>
             </div>
             <button class="df-btn small royal" data-buy-offer="${off.id}" ${off.purchased || gold < off.price ? 'disabled' : ''}>
@@ -1279,7 +1840,8 @@ export class GameUI {
           <span style="color:#dfbe82">${itemIco({ slot: 'soul', soulTier: t.difficulty }, 12)} Ao vencer o Boss Final (R5): <strong>ALMA LENDÁRIA TIER ${roman}</strong> + Reseta na Dificuldade ${t.difficulty + 1}!</span>
         </div>
         <div class="inspector-btns">
-          <button class="df-btn ${opp.isBoss ? 'crimson' : 'gold'}" id="btn-col-fight" ${this.engine.mode === 'coliseum' ? 'disabled' : ''}>
+          <button class="df-btn ${opp.isBoss ? 'crimson attn-btn' : 'gold attn-btn'}" id="btn-col-fight" ${this.engine.mode === 'coliseum' ? 'disabled' : ''}>
+            ${this.engine.mode !== 'coliseum' ? `<span class="red-dot"></span>` : ''}
             ${opp.isBoss ? `${uiIco('boss_skull', 13)} DESAFIAR BOSS FINAL` : `${uiIco('tab_build', 13)} LUTAR RODADA ${t.currentRound}/5`}
           </button>
           ${
@@ -1307,6 +1869,178 @@ export class GameUI {
   }
 
   // === MODAIS DARK FANTASY ===
+
+  private showSettingsModal(): void {
+    const existing = this.shell.querySelector('#settings-modal');
+    if (existing) {
+      existing.remove();
+      return;
+    }
+
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-backdrop';
+    overlay.id = 'settings-modal';
+
+    const renderContent = () => {
+      const mPct = Math.round(this.audio.masterVolume * 100);
+      const muPct = Math.round(this.audio.musicVolume * 100);
+      const sPct = Math.round(this.audio.sfxVolume * 100);
+      const muted = this.audio.muted;
+      const spd = this.engine.speedMultiplier;
+      const autoOn = this.store.data.autoCastSkills;
+
+      overlay.innerHTML = `
+        <div class="df-frame modal-card" style="border-color:#c8ab78">
+          <h2 class="modal-title">${uiIco('settings', 16)} CONFIGURAÇÕES</h2>
+          <div class="df-rule"></div>
+
+          <div class="cfg-stack">
+            <div class="cfg-row">
+              <div class="cfg-row-head">
+                <span>VOLUME GERAL</span>
+                <span class="cfg-pct" id="cfg-master-pct">${muted ? 'MUDO' : `${mPct}%`}</span>
+              </div>
+              <div class="cfg-slider-row">
+                <button class="cfg-step-btn" data-vol="master" data-delta="-0.1">-</button>
+                <input class="cfg-range" type="range" min="0" max="100" step="5" value="${muted ? 0 : mPct}" id="cfg-master-range" />
+                <button class="cfg-step-btn" data-vol="master" data-delta="0.1">+</button>
+              </div>
+            </div>
+
+            <div class="cfg-row">
+              <div class="cfg-row-head">
+                <span>MÚSICA (CATEDRAL)</span>
+                <span class="cfg-pct" id="cfg-music-pct">${muPct}%</span>
+              </div>
+              <div class="cfg-slider-row">
+                <button class="cfg-step-btn" data-vol="music" data-delta="-0.1">-</button>
+                <input class="cfg-range" type="range" min="0" max="100" step="5" value="${muPct}" id="cfg-music-range" />
+                <button class="cfg-step-btn" data-vol="music" data-delta="0.1">+</button>
+              </div>
+            </div>
+
+            <div class="cfg-row">
+              <div class="cfg-row-head">
+                <span>EFEITOS SONOROS (SFX)</span>
+                <span class="cfg-pct" id="cfg-sfx-pct">${sPct}%</span>
+              </div>
+              <div class="cfg-slider-row">
+                <button class="cfg-step-btn" data-vol="sfx" data-delta="-0.1">-</button>
+                <input class="cfg-range" type="range" min="0" max="100" step="5" value="${sPct}" id="cfg-sfx-range" />
+                <button class="cfg-step-btn" data-vol="sfx" data-delta="0.1">+</button>
+              </div>
+            </div>
+
+            <div class="df-rule"></div>
+
+            <div class="cfg-row">
+              <div class="cfg-row-head"><span>VELOCIDADE DA ARENA</span><span class="cfg-pct">${spd}x</span></div>
+              <div class="cfg-pill-row">
+                <button class="df-btn small ${spd === 1 ? 'gold' : ''}" data-cfg-spd="1">1x</button>
+                <button class="df-btn small ${spd === 1.5 ? 'gold' : ''}" data-cfg-spd="1.5">1.5x</button>
+                <button class="df-btn small ${spd === 2 ? 'gold' : ''}" data-cfg-spd="2">2x</button>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:6px">
+              <button class="df-btn small ${muted ? 'crimson' : 'emerald'}" style="flex:1" id="cfg-toggle-mute">
+                ${uiIco(muted ? 'sound_off' : 'sound_on', 12)} ${muted ? 'ATIVAR SOM' : 'SILENCIAR'}
+              </button>
+              <button class="df-btn small ${autoOn ? 'emerald' : ''}" style="flex:1" id="cfg-toggle-auto">
+                AUTO-CAST: ${autoOn ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          </div>
+
+          <div class="df-rule"></div>
+          <div style="display:flex;gap:6px;width:100%">
+            <button class="df-btn small royal" style="flex:1" id="cfg-test-sfx">TESTAR SOM</button>
+            <button class="df-btn small gold" style="flex:1" id="cfg-close">FECHAR</button>
+          </div>
+        </div>
+      `;
+
+      const syncMuteIcon = () => {
+        const b = document.getElementById('btn-mute');
+        if (b) b.innerHTML = uiIco(this.audio.muted ? 'sound_off' : 'sound_on', 12);
+      };
+
+      overlay.querySelector<HTMLInputElement>('#cfg-master-range')?.addEventListener('input', (e) => {
+        const v = Number((e.target as HTMLInputElement).value) / 100;
+        this.audio.setMasterVolume(v);
+        const pct = overlay.querySelector('#cfg-master-pct');
+        if (pct) pct.textContent = v <= 0 ? 'MUDO' : `${Math.round(v * 100)}%`;
+        syncMuteIcon();
+      });
+
+      overlay.querySelector<HTMLInputElement>('#cfg-music-range')?.addEventListener('input', (e) => {
+        const v = Number((e.target as HTMLInputElement).value) / 100;
+        this.audio.setMusicVolume(v);
+        const pct = overlay.querySelector('#cfg-music-pct');
+        if (pct) pct.textContent = `${Math.round(v * 100)}%`;
+      });
+
+      overlay.querySelector<HTMLInputElement>('#cfg-sfx-range')?.addEventListener('input', (e) => {
+        const v = Number((e.target as HTMLInputElement).value) / 100;
+        this.audio.setSfxVolume(v);
+        const pct = overlay.querySelector('#cfg-sfx-pct');
+        if (pct) pct.textContent = `${Math.round(v * 100)}%`;
+      });
+
+      overlay.querySelectorAll<HTMLButtonElement>('[data-vol]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const kind = btn.dataset.vol!;
+          const delta = Number(btn.dataset.delta);
+          if (kind === 'master') this.audio.setMasterVolume(this.audio.masterVolume + delta);
+          else if (kind === 'music') this.audio.setMusicVolume(this.audio.musicVolume + delta);
+          else this.audio.setSfxVolume(this.audio.sfxVolume + delta);
+          this.audio.playClick();
+          syncMuteIcon();
+          renderContent();
+        });
+      });
+
+      overlay.querySelectorAll<HTMLButtonElement>('[data-cfg-spd]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const next = Number(btn.dataset.cfgSpd);
+          this.engine.speedMultiplier = next;
+          const topSpd = document.getElementById('btn-speed');
+          if (topSpd) topSpd.textContent = `${next}x`;
+          this.audio.playClick();
+          renderContent();
+        });
+      });
+
+      overlay.querySelector('#cfg-toggle-mute')?.addEventListener('click', () => {
+        this.audio.setMuted(!this.audio.muted);
+        syncMuteIcon();
+        renderContent();
+      });
+
+      overlay.querySelector('#cfg-toggle-auto')?.addEventListener('click', () => {
+        this.store.toggleAutoCast();
+        this.audio.playClick();
+        renderContent();
+      });
+
+      overlay.querySelector('#cfg-test-sfx')?.addEventListener('click', () => {
+        this.audio.unlock();
+        this.audio.playHeal();
+      });
+
+      overlay.querySelector('#cfg-close')?.addEventListener('click', () => {
+        this.audio.playClick();
+        overlay.remove();
+      });
+    };
+
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) overlay.remove();
+    });
+
+    renderContent();
+    this.shell.appendChild(overlay);
+  }
 
   private showItemRevealModal(title: string, item: OwnedItem): void {
     const rar = RARITY_META[item.rarity];

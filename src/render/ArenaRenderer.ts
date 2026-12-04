@@ -1,5 +1,6 @@
 import { ARENA_H, ARENA_W, BOUNDS, GameEngine } from '../core/GameEngine';
-import { CasterBall } from '../core/CasterBall';
+import { CasterBall, getMobWeaponBaseLength } from '../core/CasterBall';
+import { getHeroSkin } from '../core/ClassSkinData';
 import { getElement } from '../core/ElementData';
 import { SpellProjectile } from '../core/SpellSystem';
 import { GroundHazard, MobEntity } from '../core/types';
@@ -11,6 +12,16 @@ import {
   drawShadedOrb,
   px,
 } from './PixelArt';
+import {
+  blitRotated,
+  drawImpactSprite,
+  drawWeaponOnBody,
+  getHeroWeaponSprite,
+  getMobWeaponSprite,
+  getOrbitSprite,
+  getProjectileSprite,
+  HeroWeaponSpriteKind,
+} from './SpriteAtlas';
 
 /**
  * Renderizador 16-bit de Fantasia Elemental com 3 ambientes vivos:
@@ -46,20 +57,171 @@ export class ArenaRenderer {
     }
 
     this.drawArenaBackdrop(ctx, engine);
+    this.drawMagicCircles(ctx, engine);
     this.drawHazards(ctx, engine.hazards);
+    this.drawAfterimages(ctx, engine);
     for (const mob of engine.mobs) {
       this.drawMob(ctx, mob);
     }
     this.drawCaster(ctx, engine.p1, false);
     if (engine.p2) this.drawCaster(ctx, engine.p2, engine.coliseumIsBoss);
 
+    this.drawOrbitBlades(ctx, engine);
     this.drawProjectiles(ctx, engine.projectiles);
+    this.drawSlashArcs(ctx, engine);
+    this.drawSkyStrikes(ctx, engine);
     this.drawBeams(ctx, engine);
     this.drawLightningBolts(ctx, engine);
+    this.drawImpacts(ctx, engine);
     this.drawShockwaves(ctx, engine);
     this.drawParticles(ctx, engine);
     this.drawFloatingNumbers(ctx, engine);
     this.drawBanner(ctx, engine);
+
+    ctx.restore();
+  }
+
+  private drawAfterimages(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
+    for (const ai of engine.afterimages) {
+      const a = Math.max(0, ai.life / ai.maxLife);
+      ctx.save();
+      ctx.globalAlpha = a * 0.45;
+      drawPixelDisc(ctx, Math.round(ai.x), Math.round(ai.y), Math.round(ai.radius), ai.color);
+      ctx.globalAlpha = a * 0.7;
+      drawPixelCircleOutline(ctx, Math.round(ai.x), Math.round(ai.y), Math.round(ai.radius), '#ffffff', true, 0);
+      ctx.restore();
+    }
+  }
+
+  private drawOrbitBlades(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
+    if (!engine.p1?.alive) return;
+    for (const b of engine.orbitBlades) {
+      const bx = engine.p1.x + Math.cos(b.angle) * b.radius;
+      const by = engine.p1.y + Math.sin(b.angle) * b.radius;
+      const tangent = b.angle + Math.PI * 0.5;
+      const spr = getOrbitSprite(b.style, b.element);
+      blitRotated(ctx, spr.canvas, bx, by, tangent, Math.floor(spr.canvas.width * 0.5), spr.cy);
+    }
+  }
+
+  private drawSlashArcs(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
+    for (const s of engine.slashes) {
+      const t = 1 - Math.max(0, s.life / s.maxLife);
+      const alpha = Math.max(0, 1 - t * t);
+      const r = s.radius * (0.84 + t * 0.22);
+      const steps = 14;
+
+      ctx.save();
+      for (let i = 0; i < steps; i++) {
+        const f1 = i / steps;
+        const f2 = (i + 1) / steps;
+        const a1 = s.startAngle + (s.endAngle - s.startAngle) * f1;
+        const a2 = s.startAngle + (s.endAngle - s.startAngle) * f2;
+        const taper = Math.sin(f1 * Math.PI);
+        const w = Math.max(1, Math.round(Math.min(5, s.thickness * 0.7) * taper * (1 - t * 0.45)));
+
+        const x1 = s.x + Math.cos(a1) * r;
+        const y1 = s.y + Math.sin(a1) * r;
+        const x2 = s.x + Math.cos(a2) * r;
+        const y2 = s.y + Math.sin(a2) * r;
+
+        ctx.globalAlpha = alpha * 0.85;
+        drawPixelLine(ctx, x1, y1, x2, y2, s.color, w);
+        if (w >= 2) {
+          drawPixelLine(ctx, x1, y1, x2, y2, s.coreColor, 1);
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawSkyStrikes(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
+    for (const st of engine.skyStrikes) {
+      const p = 1 - Math.max(0, st.life / st.maxLife); // 0 -> 1
+      const ix = Math.round(st.x);
+      const iy = Math.round(st.y);
+
+      ctx.save();
+      if (st.kind === 'pillar') {
+        // Pilar celestial de energia descendo do topo!
+        const w = Math.max(2, Math.round(st.radius * 0.65 * (1 - p * 0.65)));
+        ctx.globalAlpha = (1 - p) * 0.45;
+        px(ctx, ix - w, BOUNDS.top, w * 2, Math.max(4, iy - BOUNDS.top), st.color);
+        ctx.globalAlpha = (1 - p) * 0.92;
+        px(ctx, ix - Math.max(1, Math.floor(w * 0.5)), BOUNDS.top, Math.max(2, w), Math.max(4, iy - BOUNDS.top), st.secondaryColor);
+        drawPixelCircleOutline(ctx, ix, iy, Math.round(st.radius * (0.4 + p * 0.8)), st.color, false);
+        drawPixelDisc(ctx, ix, iy, Math.max(3, Math.round(w * 0.9)), '#ffffff');
+      } else if (st.kind === 'arrow') {
+        // Flecha elemental veloz rasgando do céu ao solo!
+        const fall = Math.min(1, p * 2.2);
+        const curX = ix + Math.round((1 - fall) * 26);
+        const curY = iy - Math.round((1 - fall) * 76);
+        ctx.globalAlpha = 1 - p * 0.7;
+        drawPixelLine(ctx, curX + 6, curY - 16, curX, curY, st.color, 4);
+        drawPixelLine(ctx, curX + 5, curY - 14, curX, curY, '#ffffff', 2);
+        if (fall >= 0.85) {
+          ctx.globalAlpha = (1 - p) * 0.9;
+          drawPixelCircleOutline(ctx, ix, iy, Math.round(st.radius * p), st.secondaryColor, false);
+        }
+      } else {
+        // Meteoro / Lança de Gelo caindo em diagonal com explosão!
+        const fall = Math.min(1, p * 2.0);
+        const curX = ix - Math.round((1 - fall) * 32);
+        const curY = iy - Math.round((1 - fall) * 78);
+        ctx.globalAlpha = 1 - p * 0.65;
+        drawPixelLine(ctx, curX - 10, curY - 22, curX, curY, st.color, 6);
+        drawPixelDisc(ctx, curX, curY, st.kind === 'ice' ? 5 : 7, st.color, '#0b090a');
+        drawPixelDisc(ctx, curX, curY, 3, '#ffffff');
+        if (fall >= 0.8) {
+          ctx.globalAlpha = (1 - p) * 0.85;
+          drawPixelDisc(ctx, ix, iy, Math.round(st.radius * p), st.color);
+          drawPixelCircleOutline(ctx, ix, iy, Math.round(st.radius * (0.5 + p * 0.7)), st.secondaryColor, false);
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawMagicCircles(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
+    const { left, right, top, bottom } = BOUNDS;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, right - left, bottom - top);
+    ctx.clip();
+
+    for (const mc of engine.magicCircles) {
+      const ix = Math.round(mc.x);
+      const iy = Math.round(mc.y);
+      const r = Math.round(mc.radius);
+      const alpha = Math.max(0, Math.min(1, mc.life / mc.maxLife));
+
+      ctx.save();
+      // Halo discreto e elegante (sem poluir o fundo!)
+      ctx.globalAlpha = alpha * 0.1;
+      drawPixelDisc(ctx, ix, iy, r, mc.color);
+      ctx.globalAlpha = alpha * 0.55;
+      drawPixelCircleOutline(ctx, ix, iy, r, mc.color, false);
+      if (r > 12) {
+        drawPixelCircleOutline(ctx, ix, iy, Math.round(r * 0.72), mc.secondaryColor, true, mc.rotation * 3);
+      }
+      ctx.globalAlpha = alpha * 0.42;
+      for (let tri = 0; tri < 2; tri++) {
+        for (let k = 0; k < 3; k++) {
+          const a1 = mc.rotation + tri * (Math.PI / 3) + (k * Math.PI * 2) / 3;
+          const a2 = mc.rotation + tri * (Math.PI / 3) + (((k + 1) % 3) * Math.PI * 2) / 3;
+          drawPixelLine(
+            ctx,
+            ix + Math.cos(a1) * (r * 0.84),
+            iy + Math.sin(a1) * (r * 0.84),
+            ix + Math.cos(a2) * (r * 0.84),
+            iy + Math.sin(a2) * (r * 0.84),
+            tri === 0 ? mc.color : mc.secondaryColor,
+            1
+          );
+        }
+      }
+      ctx.restore();
+    }
 
     ctx.restore();
   }
@@ -212,55 +374,196 @@ export class ArenaRenderer {
     const ix = Math.round(mob.x);
     const iy = Math.round(mob.y);
     const pal = getElement(mob.element).palette;
+    const hit = mob.hitFlash > 0;
+    const bob = Math.round(Math.sin(this.animTime * 8 + ix * 0.4) * 1.1);
+    const flap = Math.sin(this.animTime * 14 + iy) > 0 ? -2 : 1;
 
-    // Sombra
+    // Sombra no chão
     ctx.save();
-    ctx.globalAlpha = 0.42;
-    drawPixelDisc(ctx, ix + 1, iy + 4, Math.round(mob.radius * 0.9), '#06060b');
+    ctx.globalAlpha = 0.44;
+    drawPixelDisc(ctx, ix + 1, iy + mob.radius * 0.55, Math.round(mob.radius * 0.9), '#06060b');
     ctx.restore();
 
     if (mob.kind === 'boss') {
-      // Chefe do Andar: grande esfera sombreada + coroa dourada + anel vermelho
-      drawPixelCircleOutline(ctx, ix, iy, mob.radius + 3, '#e43b44', true, -this.animTime * 6);
-      drawShadedOrb(ctx, ix, iy, mob.radius, pal, mob.scaleX, mob.scaleY, mob.hitFlash > 0);
-      if (mob.hitFlash <= 0) drawElementEmblem(ctx, ix, iy, mob.element, pal);
-      // Coroa pixelada de chefe
-      px(ctx, ix - 6, iy - mob.radius - 4, 13, 3, '#0d0e16');
-      px(ctx, ix - 5, iy - mob.radius - 3, 11, 2, '#ffcd75');
-      px(ctx, ix - 5, iy - mob.radius - 5, 2, 2, '#ffcd75');
-      px(ctx, ix - 1, iy - mob.radius - 6, 3, 3, '#fee761');
-      px(ctx, ix + 4, iy - mob.radius - 5, 2, 2, '#ffcd75');
+      const arch = mob.bossArchetype ?? 'dragon';
+      // Aura épica de chefe
+      drawPixelCircleOutline(ctx, ix, iy, mob.radius + 4, '#e43b44', true, -this.animTime * 7);
+      drawPixelCircleOutline(ctx, ix, iy, mob.radius + 2, pal.light, true, this.animTime * 5);
+
+      if (arch === 'dragon') {
+        // Asas dracônicas pixeladas
+        const wingCol = hit ? '#ffffff' : pal.dark;
+        const wingEdge = hit ? '#ffffff' : pal.mid;
+        px(ctx, ix - 22, iy - 6 + flap, 10, 8, '#0b090a');
+        px(ctx, ix - 21, iy - 5 + flap, 8, 6, wingCol);
+        px(ctx, ix - 19, iy - 4 + flap, 6, 3, wingEdge);
+        px(ctx, ix + 12, iy - 6 + flap, 10, 8, '#0b090a');
+        px(ctx, ix + 13, iy - 5 + flap, 8, 6, wingCol);
+        px(ctx, ix + 13, iy - 4 + flap, 6, 3, wingEdge);
+        // Corpo + chifres de dragão
+        drawShadedOrb(ctx, ix, iy, mob.radius, pal, mob.scaleX, mob.scaleY, hit);
+        px(ctx, ix - 11, iy - 16, 4, 7, '#0b090a');
+        px(ctx, ix - 10, iy - 15, 2, 5, '#dfbe82');
+        px(ctx, ix + 7, iy - 16, 4, 7, '#0b090a');
+        px(ctx, ix + 8, iy - 15, 2, 5, '#dfbe82');
+        // Olhos ferozes dracônicos
+        px(ctx, ix - 7, iy - 4, 5, 3, '#0b090a');
+        px(ctx, ix + 2, iy - 4, 5, 3, '#0b090a');
+        px(ctx, ix - 6, iy - 3, 3, 2, '#fee761');
+        px(ctx, ix + 3, iy - 3, 3, 2, '#fee761');
+        px(ctx, ix - 4, iy + 4, 8, 2, '#fff4c2');
+      } else if (arch === 'lich') {
+        // Manto espectral + crânio coroado
+        drawShadedOrb(ctx, ix, iy + 2, mob.radius - 1, { outline: '#0b090a', dark: '#211333', mid: '#4a236b', light: pal.light, highlight: '#ffffff' }, mob.scaleX, mob.scaleY, hit);
+        // Crânio central
+        px(ctx, ix - 7, iy - 9, 14, 12, '#0b090a');
+        px(ctx, ix - 6, iy - 8, 12, 10, hit ? '#ffffff' : '#e6dfd3');
+        px(ctx, ix - 4, iy - 4, 3, 3, '#0b090a');
+        px(ctx, ix + 1, iy - 4, 3, 3, '#0b090a');
+        px(ctx, ix - 3, iy - 3, 2, 2, '#73eff7');
+        px(ctx, ix + 2, iy - 3, 2, 2, '#73eff7');
+        // Coroa de ferro
+        px(ctx, ix - 7, iy - 13, 14, 4, '#dfbe82');
+        px(ctx, ix - 1, iy - 15, 3, 3, '#73eff7');
+      } else if (arch === 'demon_lord') {
+        // Asas de morcego + chifres curvados
+        px(ctx, ix - 21, iy - 4 + flap, 9, 7, hit ? '#ffffff' : '#5e1420');
+        px(ctx, ix + 12, iy - 4 + flap, 9, 7, hit ? '#ffffff' : '#5e1420');
+        drawShadedOrb(ctx, ix, iy, mob.radius, { outline: '#0b090a', dark: '#540f19', mid: '#a81e2c', light: '#ff5e5e', highlight: '#ffe0a8' }, mob.scaleX, mob.scaleY, hit);
+        px(ctx, ix - 12, iy - 16, 4, 8, '#1f191a');
+        px(ctx, ix + 8, iy - 16, 4, 8, '#1f191a');
+        px(ctx, ix - 6, iy - 3, 4, 3, '#fee761');
+        px(ctx, ix + 2, iy - 3, 4, 3, '#fee761');
+        px(ctx, ix - 4, iy + 5, 8, 2, '#0b090a');
+      } else {
+        // Rei Orc: pele verde-escura, ombreiras de ferro, presas e coroa
+        drawShadedOrb(ctx, ix, iy, mob.radius, { outline: '#0b090a', dark: '#1f4222', mid: '#3a7038', light: '#68a852', highlight: '#c9f0a8' }, mob.scaleX, mob.scaleY, hit);
+        px(ctx, ix - 15, iy - 3, 6, 8, '#4a505c');
+        px(ctx, ix + 9, iy - 3, 6, 8, '#4a505c');
+        px(ctx, ix - 6, iy - 4, 4, 2, '#e43b44');
+        px(ctx, ix + 2, iy - 4, 4, 2, '#e43b44');
+        // Presas brancas
+        px(ctx, ix - 5, iy + 4, 2, 4, '#fff8ea');
+        px(ctx, ix + 3, iy + 4, 2, 4, '#fff8ea');
+        // Coroa dourada
+        px(ctx, ix - 6, iy - mob.radius - 3, 13, 3, '#ffcd75');
+        px(ctx, ix - 1, iy - mob.radius - 6, 3, 3, '#fee761');
+      }
     } else if (mob.kind === 'geode') {
-      // Geodo da Mina de Gemas: cristal facetado brilhante!
-      const c1 = mob.hitFlash > 0 ? '#ffffff' : '#2ce8f5';
-      const c2 = mob.hitFlash > 0 ? '#ffffff' : '#c062d9';
+      const c1 = hit ? '#ffffff' : '#2ce8f5';
+      const c2 = hit ? '#ffffff' : '#c062d9';
       drawPixelDisc(ctx, ix, iy, mob.radius, '#262b44', '#090b17');
       px(ctx, ix - 4, iy - 6, 3, 8, c1);
       px(ctx, ix + 1, iy - 5, 3, 7, c2);
       px(ctx, ix - 1, iy - 8, 3, 9, '#ffffff');
+    } else if (mob.kind === 'goblin') {
+      // Goblin Saqueador: orelhas pontudas verdes, capuz marrom e adaga!
+      const skin = hit ? '#ffffff' : '#58a846';
+      const dark = hit ? '#ffffff' : '#2c5c26';
+      // Orelhas pontudas
+      px(ctx, ix - 11, iy - 4 + bob, 4, 3, '#0b090a');
+      px(ctx, ix - 10, iy - 3 + bob, 3, 2, skin);
+      px(ctx, ix + 7, iy - 4 + bob, 4, 3, '#0b090a');
+      px(ctx, ix + 7, iy - 3 + bob, 3, 2, skin);
+      // Corpo/Cabeça
+      drawPixelDisc(ctx, ix, iy + bob, mob.radius - 1, skin, '#0b090a');
+      px(ctx, ix - 6, iy + 2 + bob, 12, 5, dark);
+      // Olhos amarelos travessos
+      px(ctx, ix - 4, iy - 2 + bob, 2, 2, '#fee761');
+      px(ctx, ix + 2, iy - 2 + bob, 2, 2, '#fee761');
+      // Adaga brilhante na lateral
+      px(ctx, ix + 7, iy + 1 + bob, 2, 6, '#d8e6f2');
+      px(ctx, ix + 6, iy + 5 + bob, 4, 2, '#9c6b42');
+    } else if (mob.kind === 'skeleton') {
+      // Esqueleto Arqueiro: crânio branco, costelas e arco!
+      const bone = hit ? '#ffffff' : '#e6dfd3';
+      const shade = hit ? '#ffffff' : '#a89f95';
+      // Arco ossudo
+      px(ctx, ix - 10, iy - 6, 2, 12, '#7d522e');
+      px(ctx, ix - 9, iy - 4, 1, 8, '#cfc6b8');
+      // Crânio + corpo
+      px(ctx, ix - 5, iy - 8, 10, 9, '#0b090a');
+      px(ctx, ix - 4, iy - 7, 8, 7, bone);
+      px(ctx, ix - 3, iy - 4, 2, 2, '#0b090a');
+      px(ctx, ix + 1, iy - 4, 2, 2, '#0b090a');
+      px(ctx, ix - 3, iy - 4, 1, 1, pal.light);
+      px(ctx, ix + 1, iy - 4, 1, 1, pal.light);
+      // Costelas
+      px(ctx, ix - 4, iy + 1, 8, 6, '#0b090a');
+      px(ctx, ix - 3, iy + 2, 6, 1, shade);
+      px(ctx, ix - 3, iy + 4, 6, 1, shade);
+      px(ctx, ix - 1, iy + 1, 2, 5, bone);
+    } else if (mob.kind === 'orc') {
+      // Orc Berserker: grande corpo verde-musgo, ombreiras de aço, presas brancas!
+      const skin = hit ? '#ffffff' : '#3d7839';
+      drawShadedOrb(ctx, ix, iy, mob.radius, { outline: '#0b090a', dark: '#1e421f', mid: skin, light: '#68ad57', highlight: '#bce89e' }, mob.scaleX, mob.scaleY, hit);
+      // Ombreiras metálicas
+      px(ctx, ix - 12, iy - 2, 4, 6, '#566070');
+      px(ctx, ix + 8, iy - 2, 4, 6, '#566070');
+      // Olhos vermelhos + presas
+      px(ctx, ix - 5, iy - 3, 3, 2, '#e43b44');
+      px(ctx, ix + 2, iy - 3, 3, 2, '#e43b44');
+      px(ctx, ix - 4, iy + 3, 2, 3, '#fff9ea');
+      px(ctx, ix + 2, iy + 3, 2, 3, '#fff9ea');
+    } else if (mob.kind === 'wolf') {
+      // Lobo Sombrio (Warg): orelhas pontudas, pelagem cinza-escura e olhos rubros!
+      const fur = hit ? '#ffffff' : '#4a4e5c';
+      const furLight = hit ? '#ffffff' : '#7b8296';
+      px(ctx, ix - 7, iy - 10 + bob, 4, 5, '#0b090a');
+      px(ctx, ix - 6, iy - 9 + bob, 2, 3, furLight);
+      px(ctx, ix + 3, iy - 10 + bob, 4, 5, '#0b090a');
+      px(ctx, ix + 4, iy - 9 + bob, 2, 3, furLight);
+      drawPixelDisc(ctx, ix, iy + bob, mob.radius - 1, fur, '#0b090a');
+      px(ctx, ix - 4, iy + 1 + bob, 8, 4, furLight);
+      px(ctx, ix - 4, iy - 2 + bob, 2, 2, '#ff3b4a');
+      px(ctx, ix + 2, iy - 2 + bob, 2, 2, '#ff3b4a');
+      px(ctx, ix - 1, iy + 2 + bob, 2, 2, '#0b090a');
+    } else if (mob.kind === 'cultist') {
+      // Cultista Arcano: capuz pontudo sombrio, manto roxo/elemental e olhos brilhantes!
+      const robe = hit ? '#ffffff' : '#3d1c54';
+      const trim = hit ? '#ffffff' : pal.light;
+      // Capuz triangular
+      px(ctx, ix - 2, iy - 11, 4, 3, '#0b090a');
+      px(ctx, ix - 5, iy - 8, 10, 4, robe);
+      px(ctx, ix - 7, iy - 4, 14, 12, '#0b090a');
+      px(ctx, ix - 6, iy - 3, 12, 10, robe);
+      // Rosto nas sombras + olhos brilhantes
+      px(ctx, ix - 4, iy - 5, 8, 5, '#0b090a');
+      px(ctx, ix - 3, iy - 3, 2, 2, trim);
+      px(ctx, ix + 1, iy - 3, 2, 2, trim);
+      // Runas douradas no manto
+      px(ctx, ix - 1, iy + 1, 2, 5, '#dfbe82');
+    } else if (mob.kind === 'demon') {
+      // Demônio Abissal: asas de morcego, chifres e aura ígnea!
+      const body = hit ? '#ffffff' : '#b82532';
+      px(ctx, ix - 14, iy - 3 + flap, 5, 6, hit ? '#ffffff' : '#5e1420');
+      px(ctx, ix + 9, iy - 3 + flap, 5, 6, hit ? '#ffffff' : '#5e1420');
+      drawPixelDisc(ctx, ix, iy, mob.radius - 1, body, '#0b090a');
+      // Chifres
+      px(ctx, ix - 7, iy - 12, 3, 5, '#1a1517');
+      px(ctx, ix + 4, iy - 12, 3, 5, '#1a1517');
+      // Olhos amarelos
+      px(ctx, ix - 4, iy - 2, 3, 2, '#fee761');
+      px(ctx, ix + 1, iy - 2, 3, 2, '#fee761');
+      px(ctx, ix - 3, iy + 3, 6, 2, '#0b090a');
     } else if (mob.kind === 'golem') {
-      // Golem blindado
-      drawShadedOrb(ctx, ix, iy, mob.radius, pal, mob.scaleX, mob.scaleY, mob.hitFlash > 0);
+      // Golem Rúnico blindado com núcleo cristalino!
+      px(ctx, ix - 10, iy - 10, 20, 20, '#0b090a');
+      px(ctx, ix - 9, iy - 9, 18, 18, hit ? '#ffffff' : '#4a4e57');
+      px(ctx, ix - 8, iy - 8, 16, 4, hit ? '#ffffff' : '#737a87');
       if (mob.shield > 0) drawPixelCircleOutline(ctx, ix, iy, mob.radius + 2, '#73eff7', false);
-      // Olhos brilhantes
-      px(ctx, ix - 4, iy - 2, 3, 2, '#0d0e16');
-      px(ctx, ix + 2, iy - 2, 3, 2, '#0d0e16');
-      px(ctx, ix - 3, iy - 2, 2, 1, '#fee761');
-      px(ctx, ix + 2, iy - 2, 2, 1, '#fee761');
-    } else if (mob.kind === 'wisp') {
-      // Fogo-Fátuo flutuante
-      drawPixelCircleOutline(ctx, ix, iy, mob.radius + 2, pal.light, true, this.animTime * 9);
-      drawShadedOrb(ctx, ix, iy, mob.radius, pal, mob.scaleX, mob.scaleY, mob.hitFlash > 0);
-      px(ctx, ix - 2, iy - 1, 1, 2, '#ffffff');
-      px(ctx, ix + 2, iy - 1, 1, 2, '#ffffff');
+      // Núcleo elemental no peito + olhos
+      px(ctx, ix - 3, iy + 1, 6, 5, pal.mid);
+      px(ctx, ix - 1, iy + 2, 2, 3, pal.highlight);
+      px(ctx, ix - 5, iy - 4, 3, 2, '#fee761');
+      px(ctx, ix + 2, iy - 4, 3, 2, '#fee761');
     } else {
       // Slime Elemental saltitante
-      const bobY = Math.round(Math.sin(this.animTime * 8 + ix) * 1.2);
-      drawShadedOrb(ctx, ix, iy + bobY, mob.radius, pal, mob.scaleX * 1.08, mob.scaleY * 0.9, mob.hitFlash > 0);
-      px(ctx, ix - 3, iy + bobY - 1, 2, 2, '#0d0e16');
-      px(ctx, ix + 2, iy + bobY - 1, 2, 2, '#0d0e16');
-      px(ctx, ix - 3, iy + bobY - 1, 1, 1, '#ffffff');
-      px(ctx, ix + 2, iy + bobY - 1, 1, 1, '#ffffff');
+      drawShadedOrb(ctx, ix, iy + bob, mob.radius, pal, mob.scaleX * 1.08, mob.scaleY * 0.9, hit);
+      px(ctx, ix - 3, iy + bob - 1, 2, 2, '#0d0e16');
+      px(ctx, ix + 2, iy + bob - 1, 2, 2, '#0d0e16');
+      px(ctx, ix - 3, iy + bob - 1, 1, 1, '#ffffff');
+      px(ctx, ix + 2, iy + bob - 1, 1, 1, '#ffffff');
     }
 
     // Congelamento
@@ -271,8 +574,11 @@ export class ArenaRenderer {
       ctx.restore();
     }
 
+    // Arma giratória única da raça / chefe (escala visualmente com a dificuldade do Andar!)
+    this.drawMobWeapon(ctx, mob);
+
     // Barra de HP do mob
-    const barW = mob.kind === 'boss' ? 34 : 18;
+    const barW = mob.kind === 'boss' ? 38 : 18;
     const bx = ix - Math.floor(barW / 2);
     const by = iy + mob.radius + 4;
     px(ctx, bx - 1, by - 1, barW + 2, 4, '#0a0b10');
@@ -281,6 +587,38 @@ export class ArenaRenderer {
     if (mob.shield > 0) {
       px(ctx, bx, by, Math.ceil(barW * Math.min(1, mob.shield / Math.max(10, mob.maxShield))), 1, '#73eff7');
     }
+  }
+
+  /**
+   * Desenha o sprite pixel-art 16-bit da arma giratória de cada raça de mob e chefe,
+   * crescendo proporcionalmente com `mob.weaponScale` (dificuldade do andar)!
+   */
+  private drawMobWeapon(ctx: CanvasRenderingContext2D, mob: MobEntity): void {
+    const pal = getElement(mob.element).palette;
+    const base = getMobWeaponBaseLength(mob.weaponKind);
+    const scale = mob.weaponScale || 1;
+    const len = Math.round(base.length * scale);
+    const ang = (mob.aimAngle ?? 0) + (mob.spinRecoil ?? 0);
+    const outerR = mob.radius + len;
+    const tier = mob.kind === 'boss' ? 2 : scale >= 1.3 ? 1 : 0;
+
+    // Rastro sutil e limpo para armas físicas de mobs/chefes
+    if (base.canDamageBody) {
+      ctx.save();
+      ctx.globalAlpha = (mob.castFlash ?? 0) > 0 ? 0.24 : 0.1;
+      ctx.strokeStyle = mob.kind === 'boss' ? '#feae34' : pal.light;
+      ctx.lineWidth = mob.kind === 'boss' ? 3 : 2;
+      ctx.beginPath();
+      const arcLen = 0.5;
+      const rArc = outerR - 4;
+      if (mob.spinDir > 0) ctx.arc(mob.x, mob.y, rArc, ang - arcLen, ang);
+      else ctx.arc(mob.x, mob.y, rArc, ang, ang + arcLen);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const spr = getMobWeaponSprite(mob.weaponKind, len, mob.element, tier);
+    drawWeaponOnBody(ctx, spr, mob.x, mob.y, ang, outerR, mob.spinDir);
   }
 
   private drawHazards(ctx: CanvasRenderingContext2D, hazards: GroundHazard[]): void {
@@ -308,22 +646,20 @@ export class ArenaRenderer {
       const [cDark, cMid, cLight] = colors[h.kind];
 
       ctx.save();
-      ctx.globalAlpha = 0.28 * fade;
+      ctx.globalAlpha = 0.14 * fade;
       drawPixelDisc(ctx, ix, iy, r, cDark);
-      ctx.globalAlpha = 0.42 * fade;
-      drawPixelDisc(ctx, ix, iy, Math.max(4, Math.round(r * 0.72)), cMid);
-      ctx.globalAlpha = 0.7 * fade;
-      drawPixelCircleOutline(ctx, ix, iy, r, cLight, true, h.pulse * 8);
+      ctx.globalAlpha = 0.2 * fade;
+      drawPixelDisc(ctx, ix, iy, Math.max(4, Math.round(r * 0.65)), cMid);
+      ctx.globalAlpha = 0.48 * fade;
+      drawPixelCircleOutline(ctx, ix, iy, r, cLight, true, h.pulse * 5);
       ctx.restore();
 
-      if (h.kind === 'fire') {
-        for (let i = 0; i < 4; i++) {
-          const a = i * 1.5 + step * 0.35;
-          px(ctx, Math.round(ix + Math.cos(a) * r * 0.5), Math.round(iy + Math.sin(a) * r * 0.5 - ((step + i) % 4)), 2, 3, '#feae34');
-        }
-      } else if (h.kind === 'gravity') {
-        const rr = Math.max(4, r - ((step * 3) % Math.max(6, r - 4)));
-        drawPixelCircleOutline(ctx, ix, iy, rr, cLight, true, -step * 2);
+      if (h.kind === 'gravity') {
+        const rr = Math.max(4, r - ((step * 2) % Math.max(6, r - 4)));
+        ctx.save();
+        ctx.globalAlpha = 0.45 * fade;
+        drawPixelCircleOutline(ctx, ix, iy, rr, cLight, true, -step);
+        ctx.restore();
       }
     }
 
@@ -335,7 +671,9 @@ export class ArenaRenderer {
 
     const ix = Math.round(ball.x);
     const iy = Math.round(ball.y);
-    const pal = ball.element.palette;
+    const skinDef = ball.side === 'p1' ? getHeroSkin(ball.loadout.skinId ?? 'padrao') : null;
+    // P1 usa a paleta própria da SKIN no corpo (elemento não troca mais a cor do corpo!)
+    const pal = skinDef ? skinDef.bodyPalette : ball.element.palette;
 
     if (isColiseumBoss) {
       drawPixelCircleOutline(ctx, ix, iy, ball.radius + 6, '#df4b4b', true, -this.animTime * 9);
@@ -346,24 +684,20 @@ export class ArenaRenderer {
     drawPixelDisc(ctx, ix + 1, iy + 5, Math.round(ball.radius * ball.scaleX), '#06060b');
     ctx.restore();
 
-    // Aura de prestígio para armas +6, +9 e +12!
-    if (ball.loadout.weaponUpgrade >= 6) {
-      const auraCol =
-        ball.loadout.weaponUpgrade >= 12
-          ? '#ffffff'
-          : ball.loadout.weaponUpgrade >= 9
-          ? '#fee761'
-          : pal.light;
-      drawPixelCircleOutline(ctx, ix, iy, ball.radius + 5, auraCol, true, this.animTime * 11);
+    // Visual limpo ao redor do herói: apenas aura de prestígio em +9/+12 ou Supremo pronto
+    if (ball.loadout.weaponUpgrade >= 9) {
+      const auraCol = ball.loadout.weaponUpgrade >= 12 ? '#ffffff' : '#fee761';
+      drawPixelCircleOutline(ctx, ix, iy, ball.radius + 4, auraCol, true, this.animTime * 6);
     }
 
-    if (ball.ultCharge >= 85) {
-      const pulse = Math.sin(this.animTime * 12) * 1.5;
-      drawPixelCircleOutline(ctx, ix, iy, ball.radius + 4 + pulse, '#fee761', !ball.isUltReady, this.animTime * 10);
+    if (ball.isUltReady) {
+      const pulse = Math.sin(this.animTime * 8) * 1.2;
+      drawPixelCircleOutline(ctx, ix, iy, ball.radius + 4 + pulse, '#fee761', false);
     }
 
-    const sideColor = ball.side === 'p1' ? '#73eff7' : '#f6757a';
-    drawPixelCircleOutline(ctx, ix, iy, ball.radius + 2, sideColor, true, this.animTime * (ball.side === 'p1' ? 4 : -4));
+    if (ball.side === 'p2') {
+      drawPixelCircleOutline(ctx, ix, iy, ball.radius + 2, '#f6757a', true, -this.animTime * 4);
+    }
 
     if (ball.isTelegraphingCast || ball.castFlash > 0) {
       const rx = Math.round(ball.x + Math.cos(ball.aimAngle) * (ball.radius + 7));
@@ -373,7 +707,73 @@ export class ArenaRenderer {
     }
 
     drawShadedOrb(ctx, ix, iy, ball.radius, pal, ball.scaleX, ball.scaleY, ball.hitFlash > 0);
-    if (ball.hitFlash <= 0) drawElementEmblem(ctx, ix, iy, ball.elementId, pal);
+    if (ball.side !== 'p1' && ball.hitFlash <= 0) {
+      drawElementEmblem(ctx, ix, iy, ball.elementId, pal);
+    }
+
+    // === VISUAIS DE SKIN (CORPO PRÓPRIO) & ARMAS EQUIPADAS NAS MÃOS DO JOGADOR (P1) ===
+    if (ball.side === 'p1') {
+      const skin = ball.loadout.skinId ?? 'padrao';
+      const flap = Math.sin(this.animTime * 11) > 0 ? -2 : 1;
+
+      if (skin === 'valquiria') {
+        // Asas de cristal prismático + coroa estelar + olhos brilhantes
+        px(ctx, ix - 20, iy - 5 + flap, 8, 7, '#0b090a');
+        px(ctx, ix - 19, iy - 4 + flap, 6, 5, '#5ad8eb');
+        px(ctx, ix - 17, iy - 3 + flap, 4, 2, '#ffffff');
+        px(ctx, ix + 12, iy - 5 + flap, 8, 7, '#0b090a');
+        px(ctx, ix + 13, iy - 4 + flap, 6, 5, '#5ad8eb');
+        px(ctx, ix + 13, iy - 3 + flap, 4, 2, '#ffffff');
+        px(ctx, ix - 5, iy - ball.radius - 4, 11, 2, '#73eff7');
+        px(ctx, ix - 1, iy - ball.radius - 7, 3, 3, '#ffffff');
+        px(ctx, ix - 4, iy - 2, 2, 2, '#ffffff');
+        px(ctx, ix + 2, iy - 2, 2, 2, '#ffffff');
+      } else if (skin === 'soberano_dragao') {
+        // Asas dracônicas flamejantes + chifres imperiais dourados + olhos em brasa
+        px(ctx, ix - 22, iy - 6 + flap, 10, 8, '#0b090a');
+        px(ctx, ix - 21, iy - 5 + flap, 8, 6, '#b82532');
+        px(ctx, ix - 19, iy - 4 + flap, 6, 3, '#ffe07d');
+        px(ctx, ix + 12, iy - 6 + flap, 10, 8, '#0b090a');
+        px(ctx, ix + 13, iy - 5 + flap, 8, 6, '#b82532');
+        px(ctx, ix + 13, iy - 4 + flap, 6, 3, '#ffe07d');
+        px(ctx, ix - 10, iy - ball.radius - 5, 3, 6, '#ffe07d');
+        px(ctx, ix + 7, iy - ball.radius - 5, 3, 6, '#ffe07d');
+        px(ctx, ix - 5, iy - 2, 3, 2, '#fee761');
+        px(ctx, ix + 2, iy - 2, 3, 2, '#fee761');
+        drawPixelCircleOutline(ctx, ix, iy, ball.radius + 7, '#ff5e3a', true, -this.animTime * 9);
+      } else if (skin === 'paladino') {
+        // Auréola sagrada flutuante + ombreiras douradas + viseira sagrada
+        const haloY = iy - ball.radius - 6 + Math.round(Math.sin(this.animTime * 6));
+        px(ctx, ix - 7, haloY, 15, 2, '#ffe885');
+        px(ctx, ix - 5, haloY - 1, 11, 1, '#ffffff');
+        px(ctx, ix - 14, iy - 2, 3, 6, '#dfbe82');
+        px(ctx, ix + 11, iy - 2, 3, 6, '#dfbe82');
+        px(ctx, ix - 5, iy - 2, 10, 2, '#2a1d0c');
+        px(ctx, ix - 3, iy - 2, 2, 1, '#fff7c7');
+        px(ctx, ix + 1, iy - 2, 2, 1, '#fff7c7');
+      } else if (skin === 'cavaleiro_cinzas') {
+        // Elmo Souls-like com visor em brasa
+        px(ctx, ix - 8, iy - ball.radius - 2, 16, 7, '#2d3138');
+        px(ctx, ix - 6, iy - ball.radius + 1, 12, 2, '#0b090a');
+        px(ctx, ix - 4, iy - ball.radius + 1, 8, 1, '#ff6a2b');
+        px(ctx, ix - 1, iy - ball.radius - 6, 3, 4, '#c4312b');
+      } else if (skin === 'ceifador') {
+        // Capuz sombrio pontudo + olhos violáceos brilhantes
+        px(ctx, ix - 3, iy - ball.radius - 6, 6, 4, '#241033');
+        px(ctx, ix - 9, iy - ball.radius - 2, 18, 6, '#241033');
+        px(ctx, ix - 5, iy - 2, 3, 2, '#e89eff');
+        px(ctx, ix + 2, iy - 2, 3, 2, '#e89eff');
+      } else {
+        // Skin Padrão (Andarilho Rúnico): viseira de aço escuro com olhos dourados
+        px(ctx, ix - 6, iy - 3, 12, 4, '#121014');
+        px(ctx, ix - 4, iy - 2, 2, 2, '#ffe07d');
+        px(ctx, ix + 2, iy - 2, 2, 2, '#ffe07d');
+        px(ctx, ix - 7, iy + 5, 14, 3, '#7f6849');
+      }
+    }
+
+    // === DESENHA ARMA PRINCIPAL E SECUNDÁRIA EQUIPADAS (TANTO P1 QUANTO OPONENTE P2 NO COLISEU!) ===
+    this.drawEquippedWeaponsOnHero(ctx, ball);
 
     // Coroa sutil se arma for +12 ou Boss Final do Coliseu!
     if (ball.loadout.weaponUpgrade >= 12 || isColiseumBoss) {
@@ -392,92 +792,187 @@ export class ArenaRenderer {
       ctx.restore();
     }
 
-    // Barra de conjuração sob o caster
-    const barW = 24;
-    const bx = ix - Math.floor(barW / 2);
-    const by = iy + ball.radius + 5;
-    px(ctx, bx - 1, by - 1, barW + 2, 4, '#0d0e16');
-    px(ctx, bx, by, Math.round(barW * Math.min(1, ball.castProgress)), 2, ball.isUltReady ? '#fee761' : pal.light);
+    // Barra de conjuração sob o caster (apenas para Conjurador que dispara magias básicas!)
+    if ((ball.loadout.heroClass ?? 'conjurador') === 'conjurador') {
+      const barW = 24;
+      const bx = ix - Math.floor(barW / 2);
+      const by = iy + ball.radius + 5;
+      px(ctx, bx - 1, by - 1, barW + 2, 4, '#0d0e16');
+      px(ctx, bx, by, Math.round(barW * Math.min(1, ball.castProgress)), 2, ball.isUltReady ? '#fee761' : pal.light);
+    }
+  }
+
+  /**
+   * Desenha a Arma Principal e a Mão Secundária girando em volta do personagem conforme `aimAngle`.
+   * Para Guerreiro, Assassino e Atirador, as armas são ampliadas para corresponder à área de corte real!
+   */
+  private drawEquippedWeaponsOnHero(ctx: CanvasRenderingContext2D, ball: CasterBall): void {
+    const cls = ball.loadout.heroClass ?? 'conjurador';
+    const scale = ball.loadout.weaponScale ?? 1;
+    const arch = ball.loadout.archetype;
+    const offKind = ball.loadout.offhandKind;
+    const el = ball.elementId;
+    const offEl = ball.loadout.grimoireElement ?? el;
+    const wCol = ball.loadout.weaponColor ?? '#ffe07d';
+    const oCol = ball.loadout.offhandColor ?? '#73eff7';
+    const aim = ball.aimAngle + ball.spinRecoil;
+    const hitGlow = ball.castFlash > 0;
+    const tier = ball.loadout.weaponUpgrade >= 9 ? 2 : ball.loadout.weaponUpgrade >= 4 ? 1 : 0;
+
+    // Rastro sutil e fino atrás das armas físicas ampliadas (nunca polui a arena!)
+    const drawSpinTrail = (ang: number, outerR: number, color: string) => {
+      ctx.save();
+      ctx.globalAlpha = hitGlow ? 0.28 : 0.13;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      const trailLen = 0.62;
+      if (ball.spinDir > 0) ctx.arc(ball.x, ball.y, outerR - 5, ang - trailLen, ang);
+      else ctx.arc(ball.x, ball.y, outerR - 5, ang, ang + trailLen);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // === 1. GUERREIRO ===
+    if (cls === 'guerreiro') {
+      const isAxe = arch === 'machado';
+      const len = Math.round((isAxe ? 30 : 33) * scale);
+      const outerR = ball.radius + len;
+      drawSpinTrail(aim, outerR, wCol);
+      const mainSpr = getHeroWeaponSprite(isAxe ? 'axe' : 'sword', len, el, tier);
+      drawWeaponOnBody(ctx, mainSpr, ball.x, ball.y, aim, outerR, ball.spinDir);
+
+      const oppA = aim + Math.PI;
+      if (offKind === 'espada_sec') {
+        const oppLen = Math.round(28 * scale);
+        const oppOuterR = ball.radius + oppLen;
+        drawSpinTrail(oppA, oppOuterR, oCol);
+        const offSpr = getHeroWeaponSprite('offsword', oppLen, offEl, tier);
+        drawWeaponOnBody(ctx, offSpr, ball.x, ball.y, oppA, oppOuterR, ball.spinDir);
+      } else if (offKind === 'escudo') {
+        const shieldSpan = Math.round(8 * (0.88 + scale * 0.14));
+        const shieldOuterR = ball.radius + Math.round(14 * scale);
+        const shSpr = getHeroWeaponSprite('shield', shieldSpan, offEl, tier);
+        drawWeaponOnBody(ctx, shSpr, ball.x, ball.y, oppA, shieldOuterR, 1);
+      }
+      return;
+    }
+
+    // === 2. ASSASSINO ===
+    if (cls === 'assassino') {
+      const toxic = offKind === 'veneno';
+      const isClaw = arch === 'garra';
+      const len = Math.round((toxic ? 27 : 25) * scale);
+      const outerR = ball.radius + len;
+      drawSpinTrail(aim, outerR, toxic ? '#82f068' : wCol);
+      const kind: HeroWeaponSpriteKind = isClaw ? 'claws' : toxic ? 'toxic_dagger' : 'dagger';
+      const mainSpr = getHeroWeaponSprite(kind, len, el, tier);
+      drawWeaponOnBody(ctx, mainSpr, ball.x, ball.y, aim, outerR, ball.spinDir);
+
+      if (offKind === 'adaga_sec') {
+        const oppA = aim + Math.PI;
+        const oppLen = Math.round(23 * scale);
+        const oppOuterR = ball.radius + oppLen;
+        drawSpinTrail(oppA, oppOuterR, oCol);
+        const offSpr = getHeroWeaponSprite('dagger', oppLen, offEl, tier);
+        drawWeaponOnBody(ctx, offSpr, ball.x, ball.y, oppA, oppOuterR, ball.spinDir);
+      } else if (toxic) {
+        const vx = Math.round(ball.x + Math.cos(aim - 1.1) * (ball.radius + 5));
+        const vy = Math.round(ball.y + Math.sin(aim - 1.1) * (ball.radius + 5));
+        px(ctx, vx - 3, vy - 3, 6, 7, '#0b090a');
+        px(ctx, vx - 2, vy - 2, 4, 5, '#63c74d');
+        px(ctx, vx - 1, vy - 1, 2, 2, '#d8ff9e');
+      }
+      return;
+    }
+
+    // === 3. ATIRADOR ===
+    if (cls === 'atirador') {
+      const len = Math.round(22 * scale);
+      const outerR = ball.radius + len;
+      drawSpinTrail(aim, outerR, wCol);
+      const bowSpr = getHeroWeaponSprite(arch === 'besta' ? 'crossbow' : 'bow', len, el, tier);
+      drawWeaponOnBody(ctx, bowSpr, ball.x, ball.y, aim, outerR, 1);
+
+      const lx = Math.round(ball.x + Math.cos(aim + Math.PI) * (ball.radius + 5));
+      const ly = Math.round(ball.y + Math.sin(aim + Math.PI) * (ball.radius + 5));
+      if (offKind === 'aljava') {
+        px(ctx, lx - 3, ly - 4, 6, 8, '#0b090a');
+        px(ctx, lx - 2, ly - 3, 4, 6, '#754e2e');
+        px(ctx, lx - 2, ly - 5, 1, 2, oCol);
+        px(ctx, lx, ly - 6, 1, 3, '#ffffff');
+        px(ctx, lx + 2, ly - 5, 1, 2, oCol);
+      } else if (offKind === 'luneta') {
+        drawPixelCircleOutline(ctx, lx, ly, 4, '#dfbe74', false);
+        drawPixelDisc(ctx, lx, ly, 2, oCol);
+        px(ctx, lx, ly, 1, 1, '#ffffff');
+      }
+      return;
+    }
+
+    // === 4. CONJURADOR ===
+    const staffLen = Math.round(18 * scale);
+    const staffOuterR = ball.radius + staffLen;
+    const staffKind: HeroWeaponSpriteKind =
+      arch === 'cetro' ? 'scepter' : arch === 'reliquia' ? 'relic_staff' : 'staff';
+    const staffSpr = getHeroWeaponSprite(staffKind, staffLen, el, tier);
+    drawWeaponOnBody(ctx, staffSpr, ball.x, ball.y, aim, staffOuterR, 1);
+
+    if (offKind === 'grimorio') {
+      const gx = Math.round(ball.x + Math.cos(aim - 1.15) * (ball.radius + 6));
+      const gy = Math.round(ball.y + Math.sin(aim - 1.15) * (ball.radius + 6) + Math.sin(this.animTime * 7));
+      px(ctx, gx - 4, gy - 3, 9, 7, '#0b090a');
+      px(ctx, gx - 3, gy - 2, 7, 5, oCol);
+      px(ctx, gx - 2, gy - 1, 2, 3, '#fff7e0');
+      px(ctx, gx + 1, gy - 1, 2, 3, '#fff7e0');
+    }
   }
 
   private drawProjectiles(ctx: CanvasRenderingContext2D, projectiles: SpellProjectile[]): void {
-    const tick = Math.floor(this.animTime * 16);
+    const frame = Math.floor(this.animTime * 10) % 2;
 
     for (const p of projectiles) {
-      const ix = Math.round(p.x);
-      const iy = Math.round(p.y);
-      const pal = getElement(p.element).palette;
-      const dx = Math.cos(p.angle);
-      const dy = Math.sin(p.angle);
+      const spr = getProjectileSprite(p.style, p.element, frame);
+      const rot = p.style === 'wind_blade' ? p.age * 16 : p.angle;
+      blitRotated(ctx, spr.canvas, p.x, p.y, rot, spr.cx, spr.cy);
+    }
+  }
 
-      if (p.style === 'fireball' || p.style === 'plasma_orb') {
-        const r = Math.round(p.radius);
-        for (let t = 1; t <= 3; t++) {
-          drawPixelDisc(ctx, Math.round(ix - dx * t * 4), Math.round(iy - dy * t * 4), Math.max(2, r - t * 2), t === 1 ? '#feae34' : '#e43b44');
-        }
-        drawShadedOrb(
-          ctx,
-          ix,
-          iy,
-          r,
-          p.style === 'plasma_orb'
-            ? { outline: '#3b0926', dark: '#c22962', mid: '#ff5277', light: '#ffcd75', highlight: '#ffffff' }
-            : pal
-        );
-      } else if (p.style === 'water_wave') {
-        const pxDir = -dy;
-        const pyDir = dx;
-        for (let t = -7; t <= 7; t++) {
-          const curve = -Math.abs(t) * 0.45;
-          const wx = Math.round(ix + pxDir * t + dx * curve);
-          const wy = Math.round(iy + pyDir * t + dy * curve);
-          drawPixelDisc(ctx, wx, wy, 2, '#0095e9', '#124e89');
-          px(ctx, Math.round(wx + dx * 2), Math.round(wy + dy * 2), 2, 2, '#e8ffff');
-        }
-      } else if (p.style === 'ice_shard' || p.style === 'crystal_shard') {
-        const cCore = p.style === 'ice_shard' ? '#73eff7' : '#2ce8f5';
-        const cEdge = p.style === 'ice_shard' ? '#124e89' : '#68386c';
-        drawPixelLine(ctx, ix - dx * 6, iy - dy * 6, ix + dx * 7, iy + dy * 7, cEdge, 5);
-        drawPixelLine(ctx, ix - dx * 5, iy - dy * 5, ix + dx * 6, iy + dy * 6, cCore, 3);
-        drawPixelLine(ctx, ix - dx * 2, iy - dy * 2, ix + dx * 5, iy + dy * 5, '#ffffff', 1);
-      } else if (p.style === 'wind_blade') {
-        const spin = p.age * 16;
-        const bx = Math.cos(spin) * 7;
-        const by = Math.sin(spin) * 7;
-        drawPixelLine(ctx, ix - bx, iy - by, ix + bx, iy + by, '#1e6f50', 4);
-        drawPixelLine(ctx, ix - bx, iy - by, ix + bx, iy + by, '#a7f070', 2);
-        px(ctx, ix, iy, 2, 2, '#ffffff');
-      } else if (p.style === 'void_orb' || p.style === 'singularity') {
-        const r = Math.round(p.radius);
-        drawPixelCircleOutline(ctx, ix, iy, r + 2 + (tick % 2), '#d16ba5', true, tick);
-        drawPixelDisc(ctx, ix, iy, r, '#4a235a', '#160a21');
-        drawPixelDisc(ctx, ix, iy, Math.max(2, r - 3), '#090512');
-        px(ctx, ix - 2, iy - 2, 2, 2, '#ffd4f0');
-      } else {
-        drawShadedOrb(ctx, ix, iy, Math.round(p.radius), pal);
-      }
+  private drawImpacts(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
+    for (const imp of engine.impacts) {
+      const t = 1 - Math.max(0, imp.life / imp.maxLife);
+      drawImpactSprite(ctx, imp.x, imp.y, imp.kind, imp.color, imp.color2, t);
     }
   }
 
   private drawBeams(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
     for (const b of engine.beams) {
+      const a = Math.max(0.15, b.life / b.maxLife);
       ctx.save();
-      ctx.globalAlpha = Math.max(0.15, b.life / b.maxLife);
+      ctx.globalAlpha = a * 0.35;
+      drawPixelLine(ctx, b.x1, b.y1, b.x2, b.y2, b.color, b.width + 7);
+      ctx.globalAlpha = a;
       drawPixelLine(ctx, b.x1, b.y1, b.x2, b.y2, b.color, b.width + 2);
       drawPixelLine(ctx, b.x1, b.y1, b.x2, b.y2, b.coreColor, Math.max(1, b.width - 1));
+      // Brilho de origem e impacto do feixe
+      drawPixelDisc(ctx, Math.round(b.x1), Math.round(b.y1), b.width + 2, b.color);
+      drawPixelDisc(ctx, Math.round(b.x1), Math.round(b.y1), Math.max(2, b.width - 1), '#ffffff');
       ctx.restore();
     }
   }
 
   private drawLightningBolts(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
     for (const bolt of engine.lightningBolts) {
+      const a = Math.max(0.2, bolt.life / bolt.maxLife);
       ctx.save();
-      ctx.globalAlpha = Math.max(0.2, bolt.life / bolt.maxLife);
       for (let i = 0; i < bolt.points.length - 1; i++) {
-        const a = bolt.points[i];
-        const b = bolt.points[i + 1];
-        drawPixelLine(ctx, a.x, a.y, b.x, b.y, bolt.color, bolt.width + 2);
-        drawPixelLine(ctx, a.x, a.y, b.x, b.y, bolt.coreColor, Math.max(1, bolt.width - 1));
+        const pA = bolt.points[i];
+        const pB = bolt.points[i + 1];
+        ctx.globalAlpha = a * 0.35;
+        drawPixelLine(ctx, pA.x, pA.y, pB.x, pB.y, bolt.color, bolt.width + 5);
+        ctx.globalAlpha = a;
+        drawPixelLine(ctx, pA.x, pA.y, pB.x, pB.y, bolt.color, bolt.width + 2);
+        drawPixelLine(ctx, pA.x, pA.y, pB.x, pB.y, bolt.coreColor, Math.max(1, bolt.width - 1));
       }
       ctx.restore();
     }
@@ -515,7 +1010,9 @@ export class ArenaRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const f of engine.floatingNumbers) {
-      ctx.font = `bold ${f.big ? 9 : 7}px "Press Start 2P", monospace`;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, f.life / 0.25));
+      ctx.font = `bold ${f.big ? 8 : 6}px "Press Start 2P", monospace`;
       const x = Math.round(f.x);
       const y = Math.round(f.y);
       ctx.fillStyle = '#0a0b10';
@@ -523,6 +1020,7 @@ export class ArenaRenderer {
       ctx.fillText(f.text, x - 1, y);
       ctx.fillStyle = f.color;
       ctx.fillText(f.text, x, y);
+      ctx.restore();
     }
   }
 

@@ -444,6 +444,143 @@ body {
   letter-spacing: 0.3px;
 }
 
+/* === NOTIFICAÇÕES INTERATIVAS (BOLINHAS VERMELHAS PULSANTES) === */
+@keyframes redDotPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(255, 46, 59, 0.72), 0 0 6px rgba(255, 46, 59, 0.8);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(255, 46, 59, 0), 0 0 10px rgba(255, 74, 86, 0.95);
+    transform: scale(1.1);
+  }
+}
+
+.red-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ff9aa1 0%, #ff2e3b 52%, #a80d18 100%);
+  border: 1px solid #0b090a;
+  z-index: 6;
+  pointer-events: none;
+  animation: redDotPulse 1.5s ease-in-out infinite;
+}
+
+.red-badge-num {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ff4752 0%, #c4121e 100%);
+  border: 1px solid #0b090a;
+  color: #ffffff;
+  font-family: 'Silkscreen', monospace;
+  font-size: 7.5px;
+  font-weight: 700;
+  line-height: 12px;
+  text-align: center;
+  z-index: 7;
+  pointer-events: none;
+  animation: redDotPulse 1.5s ease-in-out infinite;
+}
+
+.new-pill {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  background: linear-gradient(180deg, #ff4752 0%, #b5121d 100%);
+  border: 1px solid #0b090a;
+  color: #ffffff;
+  font-family: 'Silkscreen', monospace;
+  font-size: 6px;
+  font-weight: 700;
+  padding: 0 3px;
+  line-height: 1.3;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.red-dot-inline {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ff9aa1 0%, #ff2e3b 55%, #a80d18 100%);
+  border: 1px solid #0b090a;
+  flex-shrink: 0;
+  animation: redDotPulse 1.5s ease-in-out infinite;
+}
+
+/* Barra interativa clicável de Próximo Passo */
+.guide-strip {
+  width: 100%;
+  background: linear-gradient(90deg, #241517 0%, #1d1716 55%, #241c14 100%);
+  border: 0;
+  border-bottom: 1px solid #593a32;
+  padding: 4px 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  color: #f2e6d5;
+  font-family: 'Silkscreen', monospace;
+  font-size: 7.5px;
+  text-align: left;
+  z-index: 6;
+}
+
+.guide-strip:active {
+  background: #2e1d1d;
+}
+
+.guide-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.guide-strip-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.guide-strip-go {
+  font-family: 'Cinzel', serif;
+  font-size: 7.5px;
+  font-weight: 700;
+  color: #fff2d4;
+  background: linear-gradient(180deg, #5e3e1e 0%, #382410 100%);
+  border: 1px solid var(--df-gold);
+  padding: 1px 6px;
+  flex-shrink: 0;
+  letter-spacing: 0.4px;
+}
+
+.drawer-hint {
+  background: rgba(20, 17, 17, 0.85);
+  border-left: 2px solid var(--df-gold);
+  padding: 4px 7px;
+  font-size: 7px;
+  color: #cfc6b8;
+  line-height: 1.35;
+}
+
+.attn-btn {
+  position: relative;
+  box-shadow: 0 0 10px rgba(255, 68, 82, 0.42), 0 2px 0 #0a0909 !important;
+}
+
 .dock-btn .ico {
   width: 18px;
   height: 18px;
@@ -1132,6 +1269,83 @@ body {
   gap: 6px;
 }
 
+.subtabs-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.subtabs-4 .df-btn.small {
+  font-size: 7.5px;
+  padding: 4px 3px;
+  gap: 3px;
+}
+
+.class-card {
+  padding: 8px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: linear-gradient(135deg, #1d191b 0%, #13151d 100%);
+}
+
+.class-card.active {
+  background: linear-gradient(135deg, #2b231d 0%, #191d2b 100%);
+  box-shadow: 0 0 12px rgba(223, 190, 116, 0.28);
+}
+
+.class-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.class-skills-mini {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.class-skill-pill {
+  background: rgba(11, 9, 10, 0.78);
+  border: 1px solid #44392e;
+  padding: 2px 5px;
+  font-size: 6.5px;
+  color: #e8cfa0;
+}
+
+.skin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.skin-card {
+  padding: 8px 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 5px;
+  background: linear-gradient(180deg, #1e1a1b 0%, #131113 100%);
+}
+
+.skin-card.equipped {
+  background: linear-gradient(180deg, #2c241d 0%, #191514 100%);
+  box-shadow: 0 0 10px rgba(223, 190, 116, 0.3);
+}
+
+.skin-preview-box {
+  width: 44px;
+  height: 44px;
+  background: #100e10;
+  border: 2px solid #4c3f30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .elem-grid-4 {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1190,6 +1404,99 @@ body {
   font-size: 13px;
   color: var(--df-gold-hi);
   letter-spacing: 1px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* === MODAL DE CONFIGURAÇÕES (VOLUME & OPÇÕES) === */
+.cfg-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  text-align: left;
+}
+
+.cfg-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cfg-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 8px;
+  color: var(--df-text);
+}
+
+.cfg-pct {
+  color: var(--df-gold-hi);
+  font-weight: 700;
+}
+
+.cfg-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cfg-step-btn {
+  width: 24px;
+  height: 22px;
+  background: #24201f;
+  border: 1px solid var(--df-bronze);
+  color: var(--df-gold-hi);
+  font-family: 'Silkscreen', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cfg-step-btn:active {
+  background: #3a3026;
+}
+
+.cfg-range {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  height: 8px;
+  background: #0e0c0d;
+  border: 1px solid var(--df-bronze-dim);
+  outline: none;
+  cursor: pointer;
+}
+
+.cfg-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 16px;
+  background: linear-gradient(180deg, #f2dbb0 0%, #c8ab78 55%, #7f6849 100%);
+  border: 1px solid #0b090a;
+  cursor: pointer;
+}
+
+.cfg-range::-moz-range-thumb {
+  width: 14px;
+  height: 16px;
+  background: linear-gradient(180deg, #f2dbb0 0%, #c8ab78 55%, #7f6849 100%);
+  border: 1px solid #0b090a;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.cfg-pill-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
 }
 
 .toast-bar {
@@ -1569,11 +1876,127 @@ body {
   box-shadow: 0 0 11px rgba(86, 196, 115, 0.45), 0 3px 6px rgba(0, 0, 0, 0.85);
 }
 
-/* === 5 SLOTS DE EQUIPAMENTO (INCLUINDO ALMA LENDÁRIA) === */
-.slots-5 {
+/* === 6 SLOTS DE EQUIPAMENTO (ARMA, GRIMÓRIO, ARMADURA, ANEL, AMULETO, ALMA) === */
+.slots-6 {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
+  gap: 3px;
+}
+
+.active-skill-btn.synergy-glow {
+  outline: 2px solid #ffd675;
+  box-shadow: 0 0 12px rgba(255, 132, 168, 0.55), 0 0 6px rgba(254, 231, 97, 0.5), 0 3px 6px rgba(0, 0, 0, 0.85);
+}
+
+/* === ABA PERFIL: NOME EDITÁVEL, SOMA DE BP & SINERGIA ELEMENTAL === */
+.profile-hero-card {
+  padding: 9px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: linear-gradient(135deg, #211c1a 0%, #151822 100%);
+}
+
+.profile-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.profile-name-input {
+  width: 118px;
+  background: #0e0c0d;
+  border: 1px solid var(--df-gold);
+  color: #fff4d4;
+  font-family: 'Cinzel', serif;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 5px;
+  outline: none;
+}
+
+.profile-bp-crest {
+  background: radial-gradient(circle at 35% 30%, #3a4f73 0%, #172136 72%, #0c111c 100%);
+  border: 2px solid var(--df-gold-hi);
+  padding: 5px 10px;
+  text-align: center;
+  box-shadow: 0 0 14px rgba(223, 190, 116, 0.35);
+  flex-shrink: 0;
+}
+
+.profile-bp-label {
+  font-size: 6px;
+  color: #b8c9e0;
+  letter-spacing: 0.7px;
+}
+
+.profile-bp-val {
+  font-family: 'Press Start 2P', 'Silkscreen', monospace;
+  font-size: 12px;
+  color: #ffe88f;
+  text-shadow: 0 2px 3px #000;
+  margin-top: 2px;
+}
+
+.synergy-card {
+  padding: 8px 9px;
+  background: linear-gradient(135deg, #221620 0%, #141724 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.synergy-formula {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  font-size: 8px;
+}
+
+.synergy-pill {
+  display: inline-flex;
+  align-items: center;
   gap: 4px;
+  background: rgba(11, 9, 10, 0.75);
+  border: 1px solid #594b3b;
+  padding: 2px 6px;
+  font-size: 7.5px;
+}
+
+.bp-sum-table {
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 7.5px;
+}
+
+.bp-sum-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border-bottom: 1px dotted #383029;
+  padding-bottom: 3px;
+}
+
+.bp-sum-row.total {
+  border-bottom: none;
+  border-top: 1px solid var(--df-gold);
+  padding-top: 4px;
+  padding-bottom: 0;
+  font-size: 8.5px;
+  color: #ffe88f;
+}
+
+.bp-chip {
+  font-size: 6.5px;
+  color: #ffe37d;
+  background: rgba(18, 25, 38, 0.85);
+  border: 1px solid #5e4f35;
+  padding: 0 3px;
 }
 
 /* === CHAVE DO TORNEIO DO COLISEU (5 RODADAS) === */

@@ -4,20 +4,28 @@ import {
   ElementId,
   EquipSlot,
   GemKind,
+  HeroClassId,
+  HeroSkinId,
+  OffhandKind,
   OwnedGem,
   OwnedItem,
   PlayerSaveData,
   Rarity,
   SkillId,
+  WeaponArchetype,
 } from './types';
-import { ELEMENT_LIST } from './ElementData';
+import { getHeroClass, getHeroSkin } from './ClassSkinData';
+import { ELEMENT_LIST, getElement } from './ElementData';
+import { ElementSynergyDef, resolveClassSynergy } from './ElementSynergy';
 import {
   createColiseumSoul,
   createGem,
   createOwnedItem,
   generateWeaponShopOffers,
   getEffectiveItemStats,
+  getGemBattlePower,
   getGemStats,
+  getItemBattlePower,
   getSellValue,
   getSkillCost,
   getSkillNode,
@@ -28,7 +36,8 @@ import {
   rollRandomGem,
 } from './ItemDatabase';
 
-const STORAGE_KEY = 'ball_x_elements_coliseum_v4';
+const STORAGE_KEY = 'ball_x_elements_v5';
+const LEGACY_KEYS = ['ball_x_elements_coliseum_v4'];
 export const GEM_CRAFT_COST = 35;
 export const COLISEUM_ROUNDS = 5;
 
@@ -52,8 +61,25 @@ export interface ColiseumRoundRewards {
   nextDifficulty: number;
 }
 
+export interface HudBadgeState {
+  status: number;
+  build: number;
+  buildSlots: Record<EquipSlot, number>;
+  gems: number;
+  gemsCanCraft: boolean;
+  gemsCanFuse: boolean;
+  gemsEmptySocketWithFreeGem: boolean;
+  skills: number;
+  shop: number;
+  coliseum: number;
+}
+
 export class ProgressStore {
   public data: PlayerSaveData;
+  public unseenItemUids = new Set<string>();
+  public unseenGemUids = new Set<string>();
+  private shopNotifiedTier = 0;
+  private coliseumVisited = false;
   private listeners: (() => void)[] = [];
 
   constructor() {
@@ -73,10 +99,16 @@ export class ProgressStore {
     const wFire = createOwnedItem('w_fogo_cajado', 'comum', 0);
     const wWater = createOwnedItem('w_agua_grimorio', 'comum', 0);
     const wWind = createOwnedItem('w_vento_cetro', 'comum', 0);
+    const gWater = createOwnedItem('g_agua', 'comum', 0);
+    const gLightning = createOwnedItem('g_raio', 'comum', 0);
     const aTunic = createOwnedItem('a_tunica_aprendiz', 'comum', 0);
     const starterGem = createGem('rubi', 1);
 
     return {
+      playerName: 'Conjurador',
+      heroClass: 'conjurador',
+      activeSkin: 'padrao',
+      unlockedSkins: ['padrao'],
       heroLevel: 1,
       heroXp: 0,
       gold: 140,
@@ -92,10 +124,11 @@ export class ProgressStore {
         completions: 0,
         roundElements: rollTournamentBracket(),
       },
-      inventory: [wFire, wWater, wWind, aTunic],
+      inventory: [wFire, wWater, wWind, gWater, gLightning, aTunic],
       gems: [starterGem],
       equipped: {
         weaponUid: wFire.uid,
+        grimoireUid: gWater.uid,
         armorUid: aTunic.uid,
         ringUid: null,
         amuletUid: null,
@@ -119,6 +152,9 @@ export class ProgressStore {
 
   private load(): PlayerSaveData {
     try {
+      for (const oldKey of LEGACY_KEYS) {
+        window.localStorage.removeItem(oldKey);
+      }
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return this.createDefaultSave();
       const parsed = JSON.parse(raw) as PlayerSaveData;
@@ -133,6 +169,35 @@ export class ProgressStore {
       if (!parsed.shopOffers || parsed.shopOffers.length === 0) {
         parsed.shopOffers = generateWeaponShopOffers(parsed.floor ?? 1);
       }
+      if (!parsed.playerName) {
+        parsed.playerName = 'Conjurador';
+      }
+      if (!parsed.heroClass) {
+        parsed.heroClass = 'conjurador';
+      }
+      if (!parsed.activeSkin) {
+        parsed.activeSkin = 'padrao';
+      }
+      if (!Array.isArray(parsed.unlockedSkins) || parsed.unlockedSkins.length === 0) {
+        parsed.unlockedSkins = ['padrao'];
+      }
+      if (parsed.tournament.completions >= 1 && !parsed.unlockedSkins.includes('soberano_dragao')) {
+        parsed.unlockedSkins.push('soberano_dragao');
+      }
+      if (parsed.equipped.grimoireUid === undefined) {
+        const g1 = createOwnedItem('g_agua', 'comum', 0);
+        const g2 = createOwnedItem('g_raio', 'comum', 0);
+        parsed.inventory.unshift(g1, g2);
+        parsed.equipped.grimoireUid = g1.uid;
+      }
+      // Garante heroClass nos itens antigos de Conjurador
+      for (const it of parsed.inventory) {
+        if ((it.slot === 'weapon' || it.slot === 'grimoire') && !it.heroClass) {
+          it.heroClass = 'conjurador';
+          if (it.slot === 'grimoire' && !it.offhandKind) it.offhandKind = 'grimorio';
+        }
+      }
+      if (!parsed.classGear) parsed.classGear = {};
       return parsed;
     } catch {
       return this.createDefaultSave();
@@ -151,6 +216,117 @@ export class ProgressStore {
     this.data.autoCastSkills = !this.data.autoCastSkills;
     this.emit();
     return this.data.autoCastSkills;
+  }
+
+  public setPlayerName(name: string): void {
+    const clean = name.trim().slice(0, 18) || 'Conjurador';
+    if (clean !== this.data.playerName) {
+      this.data.playerName = clean;
+      this.emit();
+    }
+  }
+
+  public setHeroClass(cls: HeroClassId): void {
+    if (this.data.heroClass === cls) return;
+    if (!this.data.classGear) this.data.classGear = {};
+    this.data.classGear[this.data.heroClass] = {
+      weaponUid: this.data.equipped.weaponUid,
+      grimoireUid: this.data.equipped.grimoireUid,
+    };
+
+    this.data.heroClass = cls;
+    this.ensureClassStarterGear(cls);
+
+    const saved = this.data.classGear[cls];
+    const clsWeapons = this.data.inventory.filter(
+      (i) => i.slot === 'weapon' && (i.heroClass ?? 'conjurador') === cls
+    );
+    const clsOffhands = this.data.inventory.filter(
+      (i) => i.slot === 'grimoire' && (i.heroClass ?? 'conjurador') === cls
+    );
+
+    const nextW =
+      (saved && clsWeapons.find((w) => w.uid === saved.weaponUid)) ?? clsWeapons[0];
+    const nextO =
+      (saved && clsOffhands.find((o) => o.uid === saved.grimoireUid)) ?? clsOffhands[0] ?? null;
+
+    if (nextW) this.data.equipped.weaponUid = nextW.uid;
+    this.data.equipped.grimoireUid = nextO ? nextO.uid : null;
+    this.data.shopOffers = generateWeaponShopOffers(this.data.maxFloor, cls);
+    this.emit();
+  }
+
+  private ensureClassStarterGear(cls: HeroClassId): void {
+    const hasW = this.data.inventory.some(
+      (i) => i.slot === 'weapon' && (i.heroClass ?? 'conjurador') === cls
+    );
+    const hasO = this.data.inventory.some(
+      (i) => i.slot === 'grimoire' && (i.heroClass ?? 'conjurador') === cls
+    );
+    if (cls === 'guerreiro') {
+      if (!hasW) {
+        this.data.inventory.unshift(
+          createOwnedItem('w_war_espada_ferro', 'comum', 0),
+          createOwnedItem('w_war_machado_trovao', 'raro', 0)
+        );
+      }
+      if (!hasO) {
+        this.data.inventory.unshift(
+          createOwnedItem('o_war_escudo_aco', 'comum', 0),
+          createOwnedItem('o_war_espada_dupla', 'comum', 0)
+        );
+      }
+    } else if (cls === 'atirador') {
+      if (!hasW) {
+        this.data.inventory.unshift(
+          createOwnedItem('w_rng_arco_cacador', 'comum', 0),
+          createOwnedItem('w_rng_besta_voltaica', 'raro', 0)
+        );
+      }
+      if (!hasO) {
+        this.data.inventory.unshift(
+          createOwnedItem('o_rng_aljava_vento', 'comum', 0),
+          createOwnedItem('o_rng_luneta_precisao', 'comum', 0)
+        );
+      }
+    } else if (cls === 'assassino') {
+      if (!hasW) {
+        this.data.inventory.unshift(
+          createOwnedItem('w_asn_adaga_sombras', 'comum', 0),
+          createOwnedItem('w_asn_garra_carmesim', 'raro', 0)
+        );
+      }
+      if (!hasO) {
+        this.data.inventory.unshift(
+          createOwnedItem('o_asn_adaga_gemea', 'comum', 0),
+          createOwnedItem('o_asn_frasco_praga', 'comum', 0)
+        );
+      }
+    }
+  }
+
+  public isSkinUnlocked(skinId: HeroSkinId): boolean {
+    if (skinId === 'padrao') return true;
+    if (skinId === 'soberano_dragao' && this.data.tournament.completions >= 1) return true;
+    return this.data.unlockedSkins.includes(skinId);
+  }
+
+  public buyOrEquipSkin(skinId: HeroSkinId): { ok: boolean; msg: string } {
+    const def = getHeroSkin(skinId);
+    if (this.isSkinUnlocked(skinId)) {
+      if (!this.data.unlockedSkins.includes(skinId)) this.data.unlockedSkins.push(skinId);
+      this.data.activeSkin = skinId;
+      this.emit();
+      return { ok: true, msg: `Skin equipada: ${def.name}!` };
+    }
+    if (this.data.gold < def.costGold) {
+      return { ok: false, msg: `Precisa de ${def.costGold} Ouro!` };
+    }
+    this.data.gold -= def.costGold;
+    this.data.unlockedSkins.push(skinId);
+    this.data.activeSkin = skinId;
+    this.emit();
+    return { ok: true, msg: `Skin desbloqueada e equipada: ${def.name}!` };
   }
 
   public getItem(uid: string | null): OwnedItem | null {
@@ -172,7 +348,7 @@ export class ProgressStore {
   public getEquippedItems(): OwnedItem[] {
     const out: OwnedItem[] = [];
     const eq = this.data.equipped;
-    [eq.weaponUid, eq.armorUid, eq.ringUid, eq.amuletUid, eq.soulUid].forEach((id) => {
+    [eq.weaponUid, eq.grimoireUid, eq.armorUid, eq.ringUid, eq.amuletUid, eq.soulUid].forEach((id) => {
       const it = this.getItem(id);
       if (it) out.push(it);
     });
@@ -183,6 +359,7 @@ export class ProgressStore {
     const eq = this.data.equipped;
     return (
       eq.weaponUid === uid ||
+      eq.grimoireUid === uid ||
       eq.armorUid === uid ||
       eq.ringUid === uid ||
       eq.amuletUid === uid ||
@@ -203,7 +380,9 @@ export class ProgressStore {
   public equipItem(uid: string): boolean {
     const item = this.getItem(uid);
     if (!item) return false;
+    this.unseenItemUids.delete(uid);
     if (item.slot === 'weapon') this.data.equipped.weaponUid = item.uid;
+    else if (item.slot === 'grimoire') this.data.equipped.grimoireUid = item.uid;
     else if (item.slot === 'armor') this.data.equipped.armorUid = item.uid;
     else if (item.slot === 'ring') this.data.equipped.ringUid = item.uid;
     else if (item.slot === 'amulet') this.data.equipped.amuletUid = item.uid;
@@ -243,6 +422,7 @@ export class ProgressStore {
     const weapon = this.getEquippedWeapon();
     const gem = this.getGem(gemUid);
     if (!gem) return { ok: false, msg: 'Gema não encontrada.' };
+    this.unseenGemUids.delete(gemUid);
     const prevHost = this.isGemSocketedAnywhere(gemUid);
     if (prevHost) {
       prevHost.socketedGemUids = prevHost.socketedGemUids.filter((id) => id !== gemUid);
@@ -270,6 +450,7 @@ export class ProgressStore {
     this.data.gemDust -= GEM_CRAFT_COST;
     const gem = rollRandomGem(this.data.maxFloor + 1);
     this.data.gems.unshift(gem);
+    this.unseenGemUids.add(gem.uid);
     this.emit();
     return { ok: true, gem, msg: 'Nova Gema lapidada!' };
   }
@@ -311,6 +492,7 @@ export class ProgressStore {
     const nextTier = (tier + 1) as 2 | 3;
     const fused = createGem(kind, nextTier);
     this.data.gems.unshift(fused);
+    this.unseenGemUids.add(fused.uid);
     this.emit();
     return { ok: true, newGem: fused, msg: `Fusão concluída! Gema T${nextTier} criada!` };
   }
@@ -395,6 +577,7 @@ export class ProgressStore {
     offer.purchased = true;
     const item = createOwnedItem(offer.templateId, offer.rarity, 0);
     this.data.inventory.unshift(item);
+    this.unseenItemUids.add(item.uid);
     this.emit();
     return { ok: true, item, msg: `${item.name} adquirido!` };
   }
@@ -403,7 +586,7 @@ export class ProgressStore {
     const cost = 40;
     if (this.data.gold < cost) return { ok: false, msg: `Precisa de ${cost} Ouro.` };
     this.data.gold -= cost;
-    this.data.shopOffers = generateWeaponShopOffers(this.data.maxFloor);
+    this.data.shopOffers = generateWeaponShopOffers(this.data.maxFloor, this.data.heroClass);
     this.emit();
     return { ok: true, msg: 'Mercador reabastecido!' };
   }
@@ -411,8 +594,9 @@ export class ProgressStore {
   public openChest(category: ChestCategory, cost: number): { ok: boolean; item?: OwnedItem; msg: string } {
     if (this.data.gold < cost) return { ok: false, msg: `Precisa de ${cost} Ouro!` };
     this.data.gold -= cost;
-    const item = rollChestItem(category);
+    const item = rollChestItem(category, this.data.heroClass);
     this.data.inventory.unshift(item);
+    this.unseenItemUids.add(item.uid);
     this.emit();
     return { ok: true, item, msg: `Baú aberto: ${item.name}!` };
   }
@@ -445,8 +629,9 @@ export class ProgressStore {
     let chestDropped: { category: ChestCategory; item: OwnedItem } | null = null;
     if (Math.random() < chestChance) {
       const category = rollChestCategoryFromDrop(this.data.floor, hunterLvl, isBoss);
-      const item = rollChestItem(category);
+      const item = rollChestItem(category, this.data.heroClass);
       this.data.inventory.unshift(item);
+      this.unseenItemUids.add(item.uid);
       chestDropped = { category, item };
     }
 
@@ -463,6 +648,7 @@ export class ProgressStore {
   public grantRandomGem(): OwnedGem {
     const g = rollRandomGem(this.data.floor);
     this.data.gems.unshift(g);
+    this.unseenGemUids.add(g.uid);
     this.emit();
     return g;
   }
@@ -473,7 +659,10 @@ export class ProgressStore {
       this.data.maxFloor = this.data.floor;
     }
     const droppedGem = Math.random() < 0.45 ? rollRandomGem(this.data.floor) : null;
-    if (droppedGem) this.data.gems.unshift(droppedGem);
+    if (droppedGem) {
+      this.data.gems.unshift(droppedGem);
+      this.unseenGemUids.add(droppedGem.uid);
+    }
     this.emit();
     return { newFloor: this.data.floor, droppedGem };
   }
@@ -525,6 +714,10 @@ export class ProgressStore {
       tournamentCompleted = true;
       soulAwarded = createColiseumSoul(diff);
       this.data.inventory.unshift(soulAwarded);
+      this.unseenItemUids.add(soulAwarded.uid);
+      if (!this.data.unlockedSkins.includes('soberano_dragao')) {
+        this.data.unlockedSkins.push('soberano_dragao');
+      }
       // Reseta torneio com dificuldade +1 e nova chave!
       t.completions += 1;
       t.difficulty += 1;
@@ -579,22 +772,42 @@ export class ProgressStore {
 
     // Fator de desafio adaptativo: Rodada 1 começa ~0.78x do poder da build e sobe até ~1.18x no Boss + bônus de dificuldade!
     const roundMult = (0.76 + (round - 1) * 0.1 + (isBoss ? 0.08 : 0)) * (1 + (diff - 1) * 0.16);
-    const archetypes: ('cajado' | 'grimorio' | 'cetro' | 'reliquia')[] = [
-      'cajado',
-      'grimorio',
-      'cetro',
-      'reliquia',
+    const coliseumKits: {
+      heroClass: HeroClassId;
+      archetype: WeaponArchetype;
+      offhandKind: OffhandKind;
+    }[] = [
+      { heroClass: 'guerreiro', archetype: 'espada', offhandKind: 'escudo' },
+      { heroClass: 'assassino', archetype: 'adaga', offhandKind: 'adaga_sec' },
+      { heroClass: 'conjurador', archetype: 'cajado', offhandKind: 'grimorio' },
+      { heroClass: 'guerreiro', archetype: 'machado', offhandKind: 'espada_sec' },
+      { heroClass: 'atirador', archetype: 'arco', offhandKind: 'aljava' },
     ];
+    const kit = isBoss
+      ? diff % 2 === 1
+        ? { heroClass: 'guerreiro' as HeroClassId, archetype: 'espada' as WeaponArchetype, offhandKind: 'espada_sec' as OffhandKind }
+        : { heroClass: 'conjurador' as HeroClassId, archetype: 'cetro' as WeaponArchetype, offhandKind: 'grimorio' as OffhandKind }
+      : coliseumKits[(round + diff - 2) % coliseumKits.length];
+    // Armas dos oponentes do Coliseu crescem conforme a dificuldade e a rodada!
+    const weaponScale = Number(
+      Math.min(1.62, 1.0 + (diff - 1) * 0.12 + (round - 1) * 0.06 + (isBoss ? 0.14 : 0)).toFixed(2)
+    );
+    const elPal = getElement(elem).palette;
 
     return {
       name,
       isBoss,
       loadout: {
+        heroClass: kit.heroClass,
         elementId: elem,
-        archetype: archetypes[(round + diff) % archetypes.length],
+        offhandKind: kit.offhandKind,
+        weaponColor: elPal.light,
+        offhandColor: elPal.highlight,
+        archetype: kit.archetype,
         weaponName: isBoss ? `Relíquia do Lorde ${roman}` : `Arma de Torneio ${roman}`,
         weaponRarity: isBoss ? 'lendario' : round >= 3 ? 'epico' : 'raro',
         weaponUpgrade: Math.min(12, diff + round - 1),
+        weaponScale,
         bonusHp: Math.round(Math.max(10, p.bonusHp * roundMult) + (isBoss ? 55 * diff : 0)),
         bonusShield: Math.round(Math.max(8, p.bonusShield * roundMult) + (isBoss ? 25 * diff : 0)),
         damageMult: Number(Math.max(0.8, p.damageMult * (roundMult * 0.92)).toFixed(2)),
@@ -612,26 +825,44 @@ export class ProgressStore {
 
   // === CÁLCULO COMPLETO DA BUILD (ARMA +12 + GEMAS + ARMADURA + ANEL + AMULETO + ALMA + SKILLS) ===
 
+  public getActiveSynergy(): ElementSynergyDef | null {
+    const weapon = this.getEquippedWeapon();
+    const offhand = this.getItem(this.data.equipped.grimoireUid);
+    return resolveClassSynergy(this.data.heroClass, weapon, offhand);
+  }
+
   public computePlayerLoadout(): CombatLoadout {
     const weapon = this.getEquippedWeapon();
+    const grim = this.getItem(this.data.equipped.grimoireUid);
+    const synergy = resolveClassSynergy(this.data.heroClass, weapon, grim);
+    const cls = getHeroClass(this.data.heroClass);
     const items = this.getEquippedItems();
     const sk = this.data.skills;
     const lvlBonus = this.data.heroLevel - 1;
 
     let bonusHp = lvlBonus * 16 + (sk.root_awaken ?? 0) * 20 + (sk.vitality ?? 0) * 42;
-    let bonusShield = (sk.vitality ?? 0) * 12 + (sk.ult_fury ?? 0) * 16;
+    let bonusShield =
+      cls.bonusShield + (synergy?.bonusShield ?? 0) + (sk.vitality ?? 0) * 12 + (sk.ult_fury ?? 0) * 16;
     let damageMult =
       1.0 +
+      cls.damageMultBonus +
       lvlBonus * 0.03 +
       (sk.root_awaken ?? 0) * 0.06 +
       (sk.power ?? 0) * 0.08 +
-      (sk.crit_mastery ?? 0) * 0.04;
-    let castSpeedMult = 1.0 + (sk.attack_speed ?? 0) * 0.06 + (sk.arcane_surge ?? 0) * 0.05;
-    let moveSpeedMult = 1.0 + (sk.arcane_surge ?? 0) * 0.05;
-    let ultChargeMult = 1.0 + (sk.ult_fury ?? 0) * 0.1;
-    let lifesteal = (sk.arcane_surge ?? 0) * 0.04;
-    let extraProjectiles = sk.multishot ?? 0;
-    let critChance = 0.05 + (sk.crit_mastery ?? 0) * 0.04;
+      (sk.crit_mastery ?? 0) * 0.04 +
+      (synergy?.bonusDamageMult ?? 0);
+    let castSpeedMult =
+      1.0 +
+      cls.castSpeedBonus +
+      (sk.attack_speed ?? 0) * 0.06 +
+      (sk.arcane_surge ?? 0) * 0.05 +
+      (synergy?.bonusCastSpeed ?? 0);
+    let moveSpeedMult = 1.0 + cls.moveSpeedBonus + (sk.arcane_surge ?? 0) * 0.05;
+    let ultChargeMult = 1.0 + (cls.id === 'conjurador' ? 0.15 : 0) + (sk.ult_fury ?? 0) * 0.1;
+    let lifesteal =
+      cls.lifestealBonus + (synergy?.bonusLifesteal ?? 0) + (sk.arcane_surge ?? 0) * 0.04;
+    let extraProjectiles = (sk.multishot ?? 0) + (synergy?.bonusExtraProjectiles ?? 0);
+    let critChance = 0.05 + cls.critBonus + (sk.crit_mastery ?? 0) * 0.04 + (synergy?.bonusCrit ?? 0);
 
     for (const it of items) {
       const st = getEffectiveItemStats(it);
@@ -660,8 +891,22 @@ export class ProgressStore {
       critChance += gs.critChance;
     }
 
+    bonusHp = Math.round(bonusHp * cls.hpMult + (cls.hpMult - 1) * 180);
+
     return {
+      heroClass: this.data.heroClass,
+      skinId: this.data.activeSkin,
       elementId: weapon.element ?? 'fogo',
+      grimoireElement: grim?.element,
+      offhandKind: grim?.offhandKind,
+      weaponColor: getElement(weapon.element ?? 'fogo').palette.light,
+      offhandColor: grim?.element ? getElement(grim.element).palette.light : '#dfbe82',
+      synergyId: synergy?.id,
+      synergyName: synergy?.name,
+      synergyColor: synergy?.color,
+      synergySecondaryColor: synergy?.secondaryColor,
+      synergySubAbilityName: synergy?.subAbilityName,
+      synergySubAbilityDesc: synergy?.subAbilityDesc,
       archetype: weapon.archetype ?? 'cajado',
       weaponName: weapon.name,
       weaponRarity: weapon.rarity,
@@ -680,25 +925,191 @@ export class ProgressStore {
     };
   }
 
+  /**
+   * Poder de Batalha (BP) = SOMA EXATA do BP de todos os itens equipados + gemas encaixadas!
+   */
+  public getBattlePowerBreakdown(): {
+    rows: { slot: EquipSlot | 'gems'; label: string; itemName: string; bp: number; item: OwnedItem | null }[];
+    total: number;
+  } {
+    const eq = this.data.equipped;
+    const slotDefs: { slot: EquipSlot; label: string; uid: string | null }[] = [
+      { slot: 'weapon', label: 'Arma', uid: eq.weaponUid },
+      { slot: 'grimoire', label: 'Grimório', uid: eq.grimoireUid },
+      { slot: 'armor', label: 'Armadura', uid: eq.armorUid },
+      { slot: 'ring', label: 'Anel', uid: eq.ringUid },
+      { slot: 'amulet', label: 'Amuleto', uid: eq.amuletUid },
+      { slot: 'soul', label: 'Alma', uid: eq.soulUid },
+    ];
+
+    const rows: { slot: EquipSlot | 'gems'; label: string; itemName: string; bp: number; item: OwnedItem | null }[] = [];
+    let total = 0;
+
+    for (const def of slotDefs) {
+      const it = this.getItem(def.uid);
+      const bp = it ? getItemBattlePower(it) : 0;
+      total += bp;
+      rows.push({
+        slot: def.slot,
+        label: def.label,
+        itemName: it ? `${it.name} +${it.upgrade}` : 'Vazio',
+        bp,
+        item: it,
+      });
+    }
+
+    const weapon = this.getEquippedWeapon();
+    let gemsBp = 0;
+    let gemCount = 0;
+    for (const gUid of weapon.socketedGemUids) {
+      const g = this.getGem(gUid);
+      if (g) {
+        gemsBp += getGemBattlePower(g);
+        gemCount += 1;
+      }
+    }
+    total += gemsBp;
+    rows.push({
+      slot: 'gems',
+      label: 'Gemas',
+      itemName: gemCount > 0 ? `${gemCount} encaixada(s)` : 'Nenhuma',
+      bp: gemsBp,
+      item: null,
+    });
+
+    return { rows, total };
+  }
+
   public getBuildPower(): number {
-    const l = this.computePlayerLoadout();
-    return Math.round(
-      l.bonusHp * 0.5 +
-        l.bonusShield * 0.8 +
-        (l.damageMult - 1) * 240 +
-        (l.castSpeedMult - 1) * 200 +
-        (l.ultChargeMult - 1) * 140 +
-        l.lifesteal * 260 +
-        l.critChance * 180 +
-        l.extraProjectiles * 75 +
-        80
-    );
+    return this.getBattlePowerBreakdown().total;
+  }
+
+  // === SISTEMA DE NOTIFICAÇÕES (BOLINHAS VERMELHAS) ===
+
+  public markItemSeen(uid: string): void {
+    if (this.unseenItemUids.delete(uid)) {
+      this.emit();
+    }
+  }
+
+  public markAllGemsSeen(): void {
+    if (this.unseenGemUids.size > 0) {
+      this.unseenGemUids.clear();
+      this.emit();
+    }
+  }
+
+  public markShopVisited(): void {
+    const g = this.data.gold;
+    this.shopNotifiedTier = g >= 960 ? 4 : g >= 440 ? 3 : g >= 195 ? 2 : g >= 85 ? 1 : 0;
+  }
+
+  public markColiseumVisited(): void {
+    this.coliseumVisited = true;
+  }
+
+  public getBadgeState(): HudBadgeState {
+    const d = this.data;
+    const eq = d.equipped;
+    const weapon = this.getEquippedWeapon();
+
+    // 1. BUILD: itens novos + slots vazios que possuem item disponível na mochila
+    const buildSlots: Record<EquipSlot, number> = {
+      weapon: 0,
+      grimoire: 0,
+      armor: 0,
+      ring: 0,
+      amulet: 0,
+      soul: 0,
+    };
+
+    for (const it of d.inventory) {
+      if ((it.slot === 'weapon' || it.slot === 'grimoire') && (it.heroClass ?? 'conjurador') !== d.heroClass) {
+        continue;
+      }
+      if (this.unseenItemUids.has(it.uid)) {
+        buildSlots[it.slot] += 1;
+      }
+    }
+
+    const eqMap: Record<EquipSlot, string | null> = {
+      weapon: eq.weaponUid,
+      grimoire: eq.grimoireUid,
+      armor: eq.armorUid,
+      ring: eq.ringUid,
+      amulet: eq.amuletUid,
+      soul: eq.soulUid,
+    };
+    let emptyEquipableCount = 0;
+    (['weapon', 'grimoire', 'armor', 'ring', 'amulet', 'soul'] as EquipSlot[]).forEach((sl) => {
+      if (!eqMap[sl] && d.inventory.some((i) => i.slot === sl)) {
+        emptyEquipableCount += 1;
+        if (buildSlots[sl] === 0) buildSlots[sl] = 1;
+      }
+    });
+
+    const buildTotal =
+      buildSlots.weapon +
+      buildSlots.grimoire +
+      buildSlots.armor +
+      buildSlots.ring +
+      buildSlots.amulet +
+      buildSlots.soul;
+
+    // 2. GEMAS: gema nova + fusão pronta + lapidar disponível + slot vazio com gema solta
+    const freeGems = d.gems.filter((g) => !this.isGemSocketedAnywhere(g.uid));
+    const gemsEmptySocketWithFreeGem =
+      weapon.socketedGemUids.length < weapon.gemSlots && freeGems.length > 0;
+    const gemsCanFuse = this.getFusibleGemGroups().length > 0;
+    const gemsCanCraft = d.gemDust >= GEM_CRAFT_COST;
+    const gemsTotal =
+      this.unseenGemUids.size +
+      (gemsEmptySocketWithFreeGem ? 1 : 0) +
+      (gemsCanFuse ? 1 : 0) +
+      (gemsCanCraft ? 1 : 0);
+
+    // 3. SKILLS: pontos disponíveis vindos do Coliseu
+    const skillsTotal = d.skillPoints;
+
+    // 4. LOJA: ouro cruzou novo patamar de baú desde a última visita
+    const curShopTier = d.gold >= 960 ? 4 : d.gold >= 440 ? 3 : d.gold >= 195 ? 2 : d.gold >= 85 ? 1 : 0;
+    if (curShopTier < this.shopNotifiedTier) {
+      this.shopNotifiedTier = curShopTier;
+    }
+    const shopTotal = curShopTier > this.shopNotifiedTier ? 1 : 0;
+
+    // 5. COLISEU: ainda não visitou ou chegou no Boss Final (R5)
+    const coliseumTotal =
+      !this.coliseumVisited || d.tournament.currentRound >= COLISEUM_ROUNDS ? 1 : 0;
+
+    // 6. STATUS: resumo se houver slot vazio equipável ou gema livre para slot vazio
+    const statusTotal = emptyEquipableCount + (gemsEmptySocketWithFreeGem ? 1 : 0);
+
+    return {
+      status: statusTotal,
+      build: buildTotal,
+      buildSlots,
+      gems: gemsTotal,
+      gemsCanCraft,
+      gemsCanFuse,
+      gemsEmptySocketWithFreeGem,
+      skills: skillsTotal,
+      shop: shopTotal,
+      coliseum: coliseumTotal,
+    };
   }
 
   public getItemsBySlot(slot: EquipSlot): OwnedItem[] {
     const rank: Record<Rarity, number> = { lendario: 4, epico: 3, raro: 2, comum: 1 };
+    const activeCls = this.data.heroClass;
     return this.data.inventory
-      .filter((i) => i.slot === slot)
+      .filter((i) => {
+        if (i.slot !== slot) return false;
+        if (slot === 'weapon' || slot === 'grimoire') {
+          return (i.heroClass ?? 'conjurador') === activeCls;
+        }
+        return true;
+      })
       .sort((a, b) => {
         const eq = Number(this.isEquipped(b.uid)) - Number(this.isEquipped(a.uid));
         if (eq !== 0) return eq;

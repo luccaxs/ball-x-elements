@@ -3,7 +3,9 @@ import {
   ElementId,
   EquipSlot,
   GemKind,
+  HeroClassId,
   ItemStatBonuses,
+  OffhandKind,
   OwnedGem,
   OwnedItem,
   Rarity,
@@ -18,8 +20,10 @@ export interface ItemTemplate {
   id: string;
   name: string;
   slot: EquipSlot;
+  heroClass?: HeroClassId;
   element?: ElementId;
   archetype?: WeaponArchetype;
+  offhandKind?: OffhandKind;
   icon: string;
   description: string;
   baseStats: ItemStatBonuses;
@@ -52,22 +56,43 @@ function stats(p: Partial<ItemStatBonuses>): ItemStatBonuses {
 }
 
 export const WEAPON_TEMPLATES: ItemTemplate[] = [
-  { id: 'w_fogo_cajado', name: 'Cajado das Brasas', slot: 'weapon', element: 'fogo', archetype: 'cajado', icon: '🔥', description: 'Bolas de Fogo explosivas + Barreira Rúnica.', baseStats: stats({ damageMult: 0.16, critChance: 0.05 }) },
-  { id: 'w_fogo_cetro', name: 'Cetro de Magma', slot: 'weapon', element: 'fogo', archetype: 'cetro', icon: '☄️', description: 'Disparo flamejante extra + Impulso Cinético.', baseStats: stats({ damageMult: 0.08, extraProjectiles: 1 }) },
-  { id: 'w_agua_grimorio', name: 'Grimório da Maré', slot: 'weapon', element: 'agua', archetype: 'grimorio', icon: '🌊', description: 'Conjuração acelerada + Ritmo Arcano.', baseStats: stats({ castSpeedMult: 0.16, ultChargeMult: 0.14, bonusShield: 12 }) },
-  { id: 'w_agua_cajado', name: 'Cajado Glacial', slot: 'weapon', element: 'agua', archetype: 'cajado', icon: '❄️', description: 'Ondas reforçadas + Barreira Rúnica.', baseStats: stats({ damageMult: 0.13, bonusShield: 22 }) },
-  { id: 'w_terra_cajado', name: 'Martelo Rúnico', slot: 'weapon', element: 'terra', archetype: 'cajado', icon: '🪨', description: 'Rochas massivas, muita vida e escudo.', baseStats: stats({ damageMult: 0.14, bonusHp: 35, bonusShield: 26 }) },
-  { id: 'w_terra_reliquia', name: 'Orbe de Cristal', slot: 'weapon', element: 'terra', archetype: 'reliquia', icon: '💎', description: 'Fragmentos extras de cristal + Sifão Vital.', baseStats: stats({ bonusShield: 24, extraProjectiles: 1 }) },
-  { id: 'w_vento_cetro', name: 'Cetro do Vendaval', slot: 'weapon', element: 'vento', archetype: 'cetro', icon: '🌪️', description: 'Lâminas Sônicas rápidas + Impulso Cinético.', baseStats: stats({ castSpeedMult: 0.18, moveSpeedMult: 0.14 }) },
-  { id: 'w_vento_reliquia', name: 'Lira Sônica', slot: 'weapon', element: 'vento', archetype: 'reliquia', icon: '🍃', description: 'Lâminas duplas ricocheteantes + Sifão Vital.', baseStats: stats({ moveSpeedMult: 0.1, extraProjectiles: 1 }) },
-  { id: 'w_raio_cajado', name: 'Vara Voltaica', slot: 'weapon', element: 'raio', archetype: 'cajado', icon: '⚡', description: 'Relâmpagos instantâneos com alto crítico.', baseStats: stats({ damageMult: 0.18, critChance: 0.12 }) },
-  { id: 'w_raio_grimorio', name: 'Códice da Tempestade', slot: 'weapon', element: 'raio', archetype: 'grimorio', icon: '🌩️', description: 'Carrega Tempestade Elétrica + Ritmo Arcano.', baseStats: stats({ castSpeedMult: 0.16, ultChargeMult: 0.24 }) },
-  { id: 'w_luz_cetro', name: 'Cetro Solar', slot: 'weapon', element: 'luz', archetype: 'cetro', icon: '☀️', description: 'Feixes solares ágeis + Impulso Cinético.', baseStats: stats({ damageMult: 0.15, castSpeedMult: 0.14, bonusShield: 14 }) },
-  { id: 'w_luz_reliquia', name: 'Prisma Celestial', slot: 'weapon', element: 'luz', archetype: 'reliquia', icon: '✨', description: 'Multiplica feixes solares + Sifão Vital.', baseStats: stats({ ultChargeMult: 0.22, extraProjectiles: 1 }) },
-  { id: 'w_sombra_grimorio', name: 'Grimório do Vácuo', slot: 'weapon', element: 'sombra', archetype: 'grimorio', icon: '🌑', description: 'Orbes teleguiados com drenagem + Ritmo Arcano.', baseStats: stats({ damageMult: 0.12, lifesteal: 0.12, ultChargeMult: 0.14 }) },
-  { id: 'w_sombra_reliquia', name: 'Foice Abissal', slot: 'weapon', element: 'sombra', archetype: 'reliquia', icon: '🔮', description: 'Orbes duplos sombrios + Sifão Vital.', baseStats: stats({ lifesteal: 0.08, extraProjectiles: 1 }) },
-  { id: 'w_veneno_cajado', name: 'Cajado Corrosivo', slot: 'weapon', element: 'veneno', archetype: 'cajado', icon: '🧪', description: 'Ácido que derrete armaduras + Barreira Rúnica.', baseStats: stats({ damageMult: 0.15, bonusHp: 24 }) },
-  { id: 'w_veneno_grimorio', name: 'Herbário de Esporos', slot: 'weapon', element: 'veneno', archetype: 'grimorio', icon: '🍄', description: 'Nuvens tóxicas + Ritmo Arcano.', baseStats: stats({ castSpeedMult: 0.14, ultChargeMult: 0.22, bonusHp: 20 }) },
+  // === CONJURADOR ===
+  { id: 'w_fogo_cajado', name: 'Cajado das Brasas', slot: 'weapon', heroClass: 'conjurador', element: 'fogo', archetype: 'cajado', icon: 'w_fogo', description: 'Bolas de Fogo explosivas + Barreira Rúnica.', baseStats: stats({ damageMult: 0.16, critChance: 0.05 }) },
+  { id: 'w_fogo_cetro', name: 'Cetro de Magma', slot: 'weapon', heroClass: 'conjurador', element: 'fogo', archetype: 'cetro', icon: 'w_fogo', description: 'Disparo flamejante extra + Impulso Cinético.', baseStats: stats({ damageMult: 0.08, extraProjectiles: 1 }) },
+  { id: 'w_agua_grimorio', name: 'Grimório da Maré', slot: 'weapon', heroClass: 'conjurador', element: 'agua', archetype: 'grimorio', icon: 'w_agua', description: 'Conjuração acelerada + Ritmo Arcano.', baseStats: stats({ castSpeedMult: 0.16, ultChargeMult: 0.14, bonusShield: 12 }) },
+  { id: 'w_agua_cajado', name: 'Cajado Glacial', slot: 'weapon', heroClass: 'conjurador', element: 'agua', archetype: 'cajado', icon: 'w_agua', description: 'Ondas reforçadas + Barreira Rúnica.', baseStats: stats({ damageMult: 0.13, bonusShield: 22 }) },
+  { id: 'w_terra_cajado', name: 'Martelo Rúnico', slot: 'weapon', heroClass: 'conjurador', element: 'terra', archetype: 'cajado', icon: 'w_terra', description: 'Rochas massivas, muita vida e escudo.', baseStats: stats({ damageMult: 0.14, bonusHp: 35, bonusShield: 26 }) },
+  { id: 'w_terra_reliquia', name: 'Orbe de Cristal', slot: 'weapon', heroClass: 'conjurador', element: 'terra', archetype: 'reliquia', icon: 'w_terra', description: 'Fragmentos extras de cristal + Sifão Vital.', baseStats: stats({ bonusShield: 24, extraProjectiles: 1 }) },
+  { id: 'w_vento_cetro', name: 'Cetro do Vendaval', slot: 'weapon', heroClass: 'conjurador', element: 'vento', archetype: 'cetro', icon: 'w_vento', description: 'Lâminas Sônicas rápidas + Impulso Cinético.', baseStats: stats({ castSpeedMult: 0.18, moveSpeedMult: 0.14 }) },
+  { id: 'w_vento_reliquia', name: 'Lira Sônica', slot: 'weapon', heroClass: 'conjurador', element: 'vento', archetype: 'reliquia', icon: 'w_vento', description: 'Lâminas duplas ricocheteantes + Sifão Vital.', baseStats: stats({ moveSpeedMult: 0.1, extraProjectiles: 1 }) },
+  { id: 'w_raio_cajado', name: 'Vara Voltaica', slot: 'weapon', heroClass: 'conjurador', element: 'raio', archetype: 'cajado', icon: 'w_raio', description: 'Relâmpagos instantâneos com alto crítico.', baseStats: stats({ damageMult: 0.18, critChance: 0.12 }) },
+  { id: 'w_raio_grimorio', name: 'Códice da Tempestade', slot: 'weapon', heroClass: 'conjurador', element: 'raio', archetype: 'grimorio', icon: 'w_raio', description: 'Carrega Tempestade Elétrica + Ritmo Arcano.', baseStats: stats({ castSpeedMult: 0.16, ultChargeMult: 0.24 }) },
+  { id: 'w_luz_cetro', name: 'Cetro Solar', slot: 'weapon', heroClass: 'conjurador', element: 'luz', archetype: 'cetro', icon: 'w_luz', description: 'Feixes solares ágeis + Impulso Cinético.', baseStats: stats({ damageMult: 0.15, castSpeedMult: 0.14, bonusShield: 14 }) },
+  { id: 'w_luz_reliquia', name: 'Prisma Celestial', slot: 'weapon', heroClass: 'conjurador', element: 'luz', archetype: 'reliquia', icon: 'w_luz', description: 'Multiplica feixes solares + Sifão Vital.', baseStats: stats({ ultChargeMult: 0.22, extraProjectiles: 1 }) },
+  { id: 'w_sombra_grimorio', name: 'Grimório do Vácuo', slot: 'weapon', heroClass: 'conjurador', element: 'sombra', archetype: 'grimorio', icon: 'w_sombra', description: 'Orbes teleguiados com drenagem + Ritmo Arcano.', baseStats: stats({ damageMult: 0.12, lifesteal: 0.12, ultChargeMult: 0.14 }) },
+  { id: 'w_sombra_reliquia', name: 'Foice Abissal', slot: 'weapon', heroClass: 'conjurador', element: 'sombra', archetype: 'reliquia', icon: 'w_sombra', description: 'Orbes duplos sombrios + Sifão Vital.', baseStats: stats({ lifesteal: 0.08, extraProjectiles: 1 }) },
+  { id: 'w_veneno_cajado', name: 'Cajado Corrosivo', slot: 'weapon', heroClass: 'conjurador', element: 'veneno', archetype: 'cajado', icon: 'w_veneno', description: 'Ácido que derrete armaduras + Barreira Rúnica.', baseStats: stats({ damageMult: 0.15, bonusHp: 24 }) },
+  { id: 'w_veneno_grimorio', name: 'Herbário de Esporos', slot: 'weapon', heroClass: 'conjurador', element: 'veneno', archetype: 'grimorio', icon: 'w_veneno', description: 'Nuvens tóxicas + Ritmo Arcano.', baseStats: stats({ castSpeedMult: 0.14, ultChargeMult: 0.22, bonusHp: 20 }) },
+
+  // === GUERREIRO (ESPADAS & MACHADOS) ===
+  { id: 'w_war_espada_ferro', name: 'Espada Rúnica', slot: 'weapon', heroClass: 'guerreiro', element: 'fogo', archetype: 'espada', icon: 'w_war', description: 'Lâmina temperada de aço e brasa para cortes colossais.', baseStats: stats({ damageMult: 0.18, bonusHp: 40, critChance: 0.06 }) },
+  { id: 'w_war_montante_solar', name: 'Montante Solar', slot: 'weapon', heroClass: 'guerreiro', element: 'luz', archetype: 'espada', icon: 'w_war', description: 'Espada pesada sagrada com alto dano e escudo.', baseStats: stats({ damageMult: 0.22, bonusShield: 28 }) },
+  { id: 'w_war_machado_trovao', name: 'Machado do Trovão', slot: 'weapon', heroClass: 'guerreiro', element: 'raio', archetype: 'machado', icon: 'w_war', description: 'Machado brutal que amplifica críticos e fúria.', baseStats: stats({ damageMult: 0.24, critChance: 0.12, bonusHp: 28 }) },
+  { id: 'w_war_lamina_gelo', name: 'Lâmina Glacial', slot: 'weapon', heroClass: 'guerreiro', element: 'agua', archetype: 'espada', icon: 'w_war', description: 'Espada congelante de aço azul e defesa sólida.', baseStats: stats({ damageMult: 0.16, bonusHp: 45, bonusShield: 26 }) },
+  { id: 'w_war_espada_abissal', name: 'Espada do Eclipse', slot: 'weapon', heroClass: 'guerreiro', element: 'sombra', archetype: 'espada', icon: 'w_war', description: 'Espada maldita que drena vida a cada golpe.', baseStats: stats({ damageMult: 0.2, lifesteal: 0.1, critChance: 0.08 }) },
+
+  // === ATIRADOR (ARCOS & BESTAS) ===
+  { id: 'w_rng_arco_cacador', name: 'Arco do Caçador', slot: 'weapon', heroClass: 'atirador', element: 'vento', archetype: 'arco', icon: 'w_rng', description: 'Arco longo ágil de disparos velozes e precisos.', baseStats: stats({ castSpeedMult: 0.2, critChance: 0.08, moveSpeedMult: 0.1 }) },
+  { id: 'w_rng_arco_solar', name: 'Arco Solar', slot: 'weapon', heroClass: 'atirador', element: 'luz', archetype: 'arco', icon: 'w_rng', description: 'Flechas radiantes com dano perfurante elevado.', baseStats: stats({ damageMult: 0.18, castSpeedMult: 0.14, critChance: 0.1 }) },
+  { id: 'w_rng_besta_voltaica', name: 'Besta Voltaica', slot: 'weapon', heroClass: 'atirador', element: 'raio', archetype: 'besta', icon: 'w_rng', description: 'Besta mecânica de alto impacto crítico e rajada.', baseStats: stats({ damageMult: 0.22, critChance: 0.15 }) },
+  { id: 'w_rng_arco_glacial', name: 'Arco de Geada', slot: 'weapon', heroClass: 'atirador', element: 'agua', archetype: 'arco', icon: 'w_rng', description: 'Dispara flechas de gelo que desaceleram hordas.', baseStats: stats({ damageMult: 0.15, castSpeedMult: 0.16, bonusShield: 16 }) },
+  { id: 'w_rng_besta_veneno', name: 'Besta Peçonhenta', slot: 'weapon', heroClass: 'atirador', element: 'veneno', archetype: 'besta', icon: 'w_rng', description: 'Virotes tóxicos com disparo extra.', baseStats: stats({ damageMult: 0.12, extraProjectiles: 1, lifesteal: 0.05 }) },
+
+  // === ASSASSINO (ADAGAS & GARRAS) ===
+  { id: 'w_asn_adaga_sombras', name: 'Adaga das Sombras', slot: 'weapon', heroClass: 'assassino', element: 'sombra', archetype: 'adaga', icon: 'w_asn', description: 'Lâmina silenciosa de alto crítico e vampirismo.', baseStats: stats({ damageMult: 0.15, critChance: 0.14, lifesteal: 0.08 }) },
+  { id: 'w_asn_presa_veneno', name: 'Presa Venenosa', slot: 'weapon', heroClass: 'assassino', element: 'veneno', archetype: 'adaga', icon: 'w_asn', description: 'Adaga curva banhada em ácido mortal.', baseStats: stats({ damageMult: 0.16, castSpeedMult: 0.16, lifesteal: 0.06 }) },
+  { id: 'w_asn_garra_carmesim', name: 'Garra Carmesim', slot: 'weapon', heroClass: 'assassino', element: 'fogo', archetype: 'garra', icon: 'w_asn', description: 'Garras incandescentes de cortes ultrarrápidos.', baseStats: stats({ damageMult: 0.18, critChance: 0.16, moveSpeedMult: 0.12 }) },
+  { id: 'w_asn_lamina_relampago', name: 'Katar Voltaica', slot: 'weapon', heroClass: 'assassino', element: 'raio', archetype: 'garra', icon: 'w_asn', description: 'Katar elétrica que multiplica golpes críticos.', baseStats: stats({ castSpeedMult: 0.2, critChance: 0.18 }) },
 ];
 
 export const GEAR_TEMPLATES: ItemTemplate[] = [
@@ -85,7 +110,37 @@ export const GEAR_TEMPLATES: ItemTemplate[] = [
   { id: 'm_amuleto_eco', name: 'Pêndulo do Eco', slot: 'amulet', icon: '⏳', description: 'Poder e velocidade de conjuração.', baseStats: stats({ damageMult: 0.12, castSpeedMult: 0.12 }) },
 ];
 
-export const ALL_TEMPLATES: ItemTemplate[] = [...WEAPON_TEMPLATES, ...GEAR_TEMPLATES];
+export const GRIMOIRE_TEMPLATES: ItemTemplate[] = [
+  // === MÃO SECUNDÁRIA: CONJURADOR (GRIMÓRIOS ELEMENTAIS) ===
+  { id: 'g_fogo', name: 'Grimório das Brasas', slot: 'grimoire', heroClass: 'conjurador', offhandKind: 'grimorio', element: 'fogo', icon: 'g_fogo', description: 'Funde Fogo à sua Arma criando Sinergias Ígneas!', baseStats: stats({ damageMult: 0.12, critChance: 0.05 }) },
+  { id: 'g_agua', name: 'Grimório das Marés', slot: 'grimoire', heroClass: 'conjurador', offhandKind: 'grimorio', element: 'agua', icon: 'g_agua', description: 'Funde Água à sua Arma (ex: Fogo+Água = Vapor!).', baseStats: stats({ castSpeedMult: 0.12, bonusShield: 16 }) },
+  { id: 'g_terra', name: 'Grimório Tectônico', slot: 'grimoire', heroClass: 'conjurador', offhandKind: 'grimorio', element: 'terra', icon: 'g_terra', description: 'Funde Terra à sua Arma (ex: Fogo+Terra = Magma!).', baseStats: stats({ bonusHp: 42, bonusShield: 22 }) },
+  { id: 'g_vento', name: 'Grimório dos Zéfiros', slot: 'grimoire', heroClass: 'conjurador', offhandKind: 'grimorio', element: 'vento', icon: 'g_vento', description: 'Funde Vento à sua Arma (ex: Água+Vento = Nevasca!).', baseStats: stats({ castSpeedMult: 0.14, moveSpeedMult: 0.12 }) },
+  { id: 'g_raio', name: 'Grimório da Tormenta', slot: 'grimoire', heroClass: 'conjurador', offhandKind: 'grimorio', element: 'raio', icon: 'g_raio', description: 'Funde Raio à sua Arma (ex: Fogo+Raio = Plasma!).', baseStats: stats({ damageMult: 0.1, critChance: 0.09, ultChargeMult: 0.14 }) },
+  { id: 'g_luz', name: 'Grimório Solar', slot: 'grimoire', heroClass: 'conjurador', offhandKind: 'grimorio', element: 'luz', icon: 'g_luz', description: 'Funde Luz à sua Arma (ex: Luz+Sombra = Eclipse!).', baseStats: stats({ bonusHp: 28, ultChargeMult: 0.18, damageMult: 0.08 }) },
+  { id: 'g_sombra', name: 'Grimório do Abismo', slot: 'grimoire', heroClass: 'conjurador', offhandKind: 'grimorio', element: 'sombra', icon: 'g_sombra', description: 'Funde Sombra à sua Arma (Chamas Negras / Eclipse!).', baseStats: stats({ damageMult: 0.11, lifesteal: 0.09 }) },
+  { id: 'g_veneno', name: 'Grimório Pestilento', slot: 'grimoire', heroClass: 'conjurador', offhandKind: 'grimorio', element: 'veneno', icon: 'g_veneno', description: 'Funde Veneno à sua Arma (ex: Sombra+Veneno = Praga!).', baseStats: stats({ damageMult: 0.1, bonusHp: 26, lifesteal: 0.05 }) },
+
+  // === MÃO SECUNDÁRIA: GUERREIRO (ESCUDOS & ESPADAS SECUNDÁRIAS) ===
+  { id: 'o_war_escudo_aco', name: 'Escudo de Aço', slot: 'grimoire', heroClass: 'guerreiro', offhandKind: 'escudo', element: 'terra', icon: 'o_war_sh', description: 'Ativa Sinergia Guardião da Égide (Escudo + Contra-Golpe).', baseStats: stats({ bonusHp: 52, bonusShield: 36 }) },
+  { id: 'o_war_escudo_egide', name: 'Égide Dourada', slot: 'grimoire', heroClass: 'guerreiro', offhandKind: 'escudo', element: 'luz', icon: 'o_war_sh', description: 'Escudo consagrado de altíssima defesa e contra-ataque.', baseStats: stats({ bonusHp: 64, bonusShield: 46, ultChargeMult: 0.12 }) },
+  { id: 'o_war_espada_dupla', name: 'Espada Gêmea Rubra', slot: 'grimoire', heroClass: 'guerreiro', offhandKind: 'espada_sec', element: 'fogo', icon: 'o_war_dw', description: 'Ativa Sinergia Fúria das Duas Lâminas (Dual Wield!).', baseStats: stats({ damageMult: 0.16, castSpeedMult: 0.14, critChance: 0.08 }) },
+  { id: 'o_war_lamina_tempestade', name: 'Lâmina Gêmea Voltaica', slot: 'grimoire', heroClass: 'guerreiro', offhandKind: 'espada_sec', element: 'raio', icon: 'o_war_dw', description: 'Segunda espada elétrica para ataques duplos frenéticos.', baseStats: stats({ damageMult: 0.14, castSpeedMult: 0.18, critChance: 0.1 }) },
+
+  // === MÃO SECUNDÁRIA: ATIRADOR (ALJAVAS & LUNETAS) ===
+  { id: 'o_rng_aljava_vento', name: 'Aljava dos Zéfiros', slot: 'grimoire', heroClass: 'atirador', offhandKind: 'aljava', element: 'vento', icon: 'o_rng_qv', description: 'Ativa Sinergia Rajada Infinita (+1 Flecha Extra + Chuva!).', baseStats: stats({ castSpeedMult: 0.16, moveSpeedMult: 0.1, damageMult: 0.08 }) },
+  { id: 'o_rng_aljava_fogo', name: 'Aljava Incendiária', slot: 'grimoire', heroClass: 'atirador', offhandKind: 'aljava', element: 'fogo', icon: 'o_rng_qv', description: 'Flechas flamejantes em rajada contínua.', baseStats: stats({ damageMult: 0.14, castSpeedMult: 0.14, critChance: 0.06 }) },
+  { id: 'o_rng_luneta_precisao', name: 'Luneta do Falcão', slot: 'grimoire', heroClass: 'atirador', offhandKind: 'luneta', element: 'luz', icon: 'o_rng_sc', description: 'Ativa Sinergia Atirador de Elite (Sniper Crítico + Laser!).', baseStats: stats({ damageMult: 0.18, critChance: 0.16 }) },
+  { id: 'o_rng_luneta_astral', name: 'Mira Astral', slot: 'grimoire', heroClass: 'atirador', offhandKind: 'luneta', element: 'raio', icon: 'o_rng_sc', description: 'Luneta rúnica de precisão extrema e carga suprema.', baseStats: stats({ damageMult: 0.16, critChance: 0.18, ultChargeMult: 0.16 }) },
+
+  // === MÃO SECUNDÁRIA: ASSASSINO (ADAGAS SECUNDÁRIAS & FRASCOS DE VENENO) ===
+  { id: 'o_asn_adaga_gemea', name: 'Adaga Gêmea do Vácuo', slot: 'grimoire', heroClass: 'assassino', offhandKind: 'adaga_sec', element: 'sombra', icon: 'o_asn_dw', description: 'Ativa Sinergia Lâminas Gêmeas (Crítico + Execução!).', baseStats: stats({ damageMult: 0.14, critChance: 0.15, castSpeedMult: 0.12 }) },
+  { id: 'o_asn_adaga_sangue', name: 'Punhal Sanguíneo', slot: 'grimoire', heroClass: 'assassino', offhandKind: 'adaga_sec', element: 'fogo', icon: 'o_asn_dw', description: 'Segunda adaga carmesim com alto crítico e vampirismo.', baseStats: stats({ damageMult: 0.15, critChance: 0.12, lifesteal: 0.09 }) },
+  { id: 'o_asn_frasco_praga', name: 'Frasco da Praga', slot: 'grimoire', heroClass: 'assassino', offhandKind: 'veneno', element: 'veneno', icon: 'o_asn_ps', description: 'Ativa Sinergia Ceifador Tóxico (Poças Ácidas + Dreno!).', baseStats: stats({ damageMult: 0.12, lifesteal: 0.12, bonusHp: 28 }) },
+  { id: 'o_asn_ampola_abismo', name: 'Ampola do Abismo', slot: 'grimoire', heroClass: 'assassino', offhandKind: 'veneno', element: 'sombra', icon: 'o_asn_ps', description: 'Elixir sombrio que corrói inimigos e sustenta o assassino.', baseStats: stats({ damageMult: 0.14, lifesteal: 0.14, ultChargeMult: 0.14 }) },
+];
+
+export const ALL_TEMPLATES: ItemTemplate[] = [...WEAPON_TEMPLATES, ...GRIMOIRE_TEMPLATES, ...GEAR_TEMPLATES];
 
 export function getTemplate(id: string): ItemTemplate {
   return ALL_TEMPLATES.find((t) => t.id === id) ?? WEAPON_TEMPLATES[0];
@@ -101,8 +156,10 @@ export function createOwnedItem(templateId: string, rarity: Rarity, upgrade = 0)
     slot: tpl.slot,
     rarity,
     upgrade,
+    heroClass: tpl.heroClass,
     element: tpl.element,
     archetype: tpl.archetype,
+    offhandKind: tpl.offhandKind,
     icon: tpl.icon,
     description: tpl.description,
     baseStats: { ...tpl.baseStats },
@@ -260,7 +317,7 @@ export const CHEST_CATALOG: ChestConfig[] = [
   { id: 'lendario', name: 'Baú Lendário', icon: '👑', cost: 960, color: '#dfbe82', oddsText: '100% Arma Lendária (3 Slots Gema)', weaponsOnly: true, weights: { comum: 0, raro: 0, epico: 0, lendario: 100 } },
 ];
 
-export function rollChestItem(category: ChestCategory): OwnedItem {
+export function rollChestItem(category: ChestCategory, heroClass: HeroClassId = 'conjurador'): OwnedItem {
   const cfg = CHEST_CATALOG.find((c) => c.id === category) ?? CHEST_CATALOG[0];
   const roll = Math.random() * 100;
   let acc = 0;
@@ -272,7 +329,15 @@ export function rollChestItem(category: ChestCategory): OwnedItem {
       break;
     }
   }
-  const pool = cfg.weaponsOnly ? WEAPON_TEMPLATES : Math.random() < 0.55 ? WEAPON_TEMPLATES : GEAR_TEMPLATES;
+  const clsWeapons = WEAPON_TEMPLATES.filter((w) => (w.heroClass ?? 'conjurador') === heroClass);
+  const clsOffhands = GRIMOIRE_TEMPLATES.filter((g) => (g.heroClass ?? 'conjurador') === heroClass);
+  const pool = cfg.weaponsOnly
+    ? Math.random() < 0.65 ? clsWeapons : clsOffhands
+    : Math.random() < 0.45
+    ? clsWeapons
+    : Math.random() < 0.45
+    ? clsOffhands
+    : GEAR_TEMPLATES;
   return createOwnedItem(pool[Math.floor(Math.random() * pool.length)].id, rarity, 0);
 }
 
@@ -488,16 +553,65 @@ export function getUpgradeCost(item: OwnedItem): number {
   return Math.round((40 + (item.upgrade + 1) * 34 + item.upgrade * item.upgrade * 6) * rFactor);
 }
 
+/**
+ * Poder de Batalha (BP) individual de cada item equipado (baseado nos atributos efetivos + raridade + forja +12).
+ * O Poder de Batalha total do jogador é a SOMA EXATA de todos os itens equipados + gemas encaixadas!
+ */
+export function getItemBattlePower(item: OwnedItem): number {
+  const st = getEffectiveItemStats(item);
+  const rarBase =
+    item.slot === 'soul'
+      ? 120 + (item.soulTier ?? 1) * 75
+      : item.rarity === 'lendario'
+      ? 140
+      : item.rarity === 'epico'
+      ? 90
+      : item.rarity === 'raro'
+      ? 55
+      : 30;
+  const statScore =
+    st.bonusHp * 0.65 +
+    st.bonusShield * 0.95 +
+    st.damageMult * 260 +
+    st.castSpeedMult * 220 +
+    st.moveSpeedMult * 120 +
+    st.ultChargeMult * 150 +
+    st.lifesteal * 280 +
+    st.critChance * 210 +
+    st.extraProjectiles * 85;
+  return Math.round(rarBase + statScore + item.upgrade * 16);
+}
+
+export function getGemBattlePower(gem: OwnedGem): number {
+  const st = getGemStats(gem);
+  const tierBase = gem.tier === 3 ? 55 : gem.tier === 2 ? 32 : 16;
+  const statScore =
+    st.bonusHp * 0.65 +
+    st.bonusShield * 0.95 +
+    st.damageMult * 260 +
+    st.castSpeedMult * 220 +
+    st.moveSpeedMult * 120 +
+    st.ultChargeMult * 150 +
+    st.lifesteal * 280 +
+    st.critChance * 210;
+  return Math.round(tierBase + statScore);
+}
+
 export function getSellValue(item: OwnedItem): number {
   return Math.round(RARITY_META[item.rarity].sellBase * (1 + item.upgrade * 0.28));
 }
 
-export function generateWeaponShopOffers(floor: number): ShopOffer[] {
-  const shuffled = [...WEAPON_TEMPLATES].sort(() => Math.random() - 0.5).slice(0, 4);
-  return shuffled.map((tpl, idx) => {
+export function generateWeaponShopOffers(floor: number, heroClass: HeroClassId = 'conjurador'): ShopOffer[] {
+  const clsWeapons = WEAPON_TEMPLATES.filter((w) => (w.heroClass ?? 'conjurador') === heroClass);
+  const clsOffhands = GRIMOIRE_TEMPLATES.filter((g) => (g.heroClass ?? 'conjurador') === heroClass);
+  const wPicks = [...clsWeapons].sort(() => Math.random() - 0.5).slice(0, 2);
+  const oPicks = [...clsOffhands].sort(() => Math.random() - 0.5).slice(0, 2);
+  const picks = [...wPicks, ...oPicks];
+  return picks.map((tpl, idx) => {
     const roll = Math.random();
     let rarity: Rarity = 'comum';
-    if (idx === 3 && floor >= 4 && roll < 0.28) rarity = 'lendario';
+    if (idx === 3 && floor >= 3 && roll < 0.35) rarity = 'epico';
+    else if (idx === 2 && floor >= 4 && roll < 0.28) rarity = 'lendario';
     else if (idx >= 2 && roll < 0.55) rarity = 'epico';
     else if (idx >= 1 || roll < 0.55) rarity = 'raro';
     return { id: `off_${Date.now().toString(36)}_${idx}`, templateId: tpl.id, rarity, price: RARITY_META[rarity].shopPrice, purchased: false };
