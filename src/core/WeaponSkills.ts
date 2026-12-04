@@ -1,5 +1,6 @@
 import { ActiveSkillDef, ElementId, HeroClassId, OffhandKind, WeaponArchetype } from './types';
 import { resolveElementSynergy } from './ElementSynergy';
+import { computeSkillModifiers, SkillUpgradeAllocation } from './SkillUpgradeTree';
 
 type SkillTriple = [
   Omit<ActiveSkillDef, 'slot' | 'kind'>,
@@ -412,8 +413,17 @@ export function getWeaponActiveSkills(
   archetype: WeaponArchetype,
   grimoireElement?: ElementId | null,
   heroClass: HeroClassId = 'conjurador',
-  offhandKind?: OffhandKind
+  offhandKind?: OffhandKind,
+  cooldownMult = 1.0,
+  skillUpgrades?: Record<string, SkillUpgradeAllocation>
 ): [ActiveSkillDef, ActiveSkillDef, ActiveSkillDef] {
+  // Cooldowns mais cadenciados por padrão (reduzidos pela árvore geral + árvore individual de cada skill!)
+  const cdScale = (heroClass === 'atirador' ? 1.48 : 1.38) * Math.max(0.55, cooldownMult);
+  const scaleCd = (id: string, base: number) => {
+    const mod = computeSkillModifiers(skillUpgrades?.[id]);
+    return Number(Math.max(2.2, base * cdScale * mod.cooldownMult).toFixed(1));
+  };
+
   if (heroClass !== 'conjurador') {
     const kitKey =
       heroClass === 'guerreiro'
@@ -429,9 +439,9 @@ export function getWeaponActiveSkills(
         : 'asn_dual';
     const kit = CLASS_SYNERGY_KITS[kitKey];
     return [
-      { ...kit[0], slot: 0, kind: 'offensive' },
-      { ...kit[1], slot: 1, kind: 'utility' },
-      { ...kit[2], slot: 2, kind: 'signature' },
+      { ...kit[0], cooldown: scaleCd(kit[0].id, kit[0].cooldown), slot: 0, kind: 'offensive' },
+      { ...kit[1], cooldown: scaleCd(kit[1].id, kit[1].cooldown), slot: 1, kind: 'utility' },
+      { ...kit[2], cooldown: scaleCd(kit[2].id, kit[2].cooldown), slot: 2, kind: 'signature' },
     ];
   }
 
@@ -444,19 +454,25 @@ export function getWeaponActiveSkills(
           name: synergy.fusedSkill.name,
           shortName: synergy.fusedSkill.shortName,
           icon: 'syn',
-          cooldown: synergy.fusedSkill.cooldown,
+          cooldown: scaleCd(synergy.fusedSkill.id, Math.max(15.0, synergy.fusedSkill.cooldown)),
           description: `[SINERGIA ${synergy.name}] ${synergy.fusedSkill.description}`,
           color: synergy.color,
           secondaryColor: synergy.secondaryColor,
           isSynergy: true,
           kind: 'signature',
         }
-      : { ...SKILL3_BY_ELEMENT[element], slot: 2, kind: 'signature' };
+      : {
+          ...SKILL3_BY_ELEMENT[element],
+          cooldown: scaleCd(SKILL3_BY_ELEMENT[element].id, SKILL3_BY_ELEMENT[element].cooldown),
+          slot: 2,
+          kind: 'signature',
+        };
 
+  const sk1 = SKILL1_BY_ELEMENT[element];
   const sk2 = SKILL2_BY_ARCHETYPE[archetype] ?? SKILL2_BY_ARCHETYPE.cajado!;
   return [
-    { ...SKILL1_BY_ELEMENT[element], slot: 0, kind: 'offensive' },
-    { ...sk2, slot: 1, kind: 'utility' },
+    { ...sk1, cooldown: scaleCd(sk1.id, sk1.cooldown), slot: 0, kind: 'offensive' },
+    { ...sk2, cooldown: scaleCd(sk2.id, sk2.cooldown), slot: 1, kind: 'utility' },
     slot3,
   ];
 }

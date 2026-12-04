@@ -21,11 +21,13 @@ import {
   SlashArcFX,
 } from './types';
 import { CasterBall, getMobWeaponHitbox, SpinningWeaponHitbox } from './CasterBall';
+import { getDungeonMapTier } from './DungeonMapData';
 import { ELEMENT_LIST, getElement } from './ElementData';
 import { evaluateCounter } from './ElementMatrix';
 import { resolveElementSynergy } from './ElementSynergy';
 import { SpellProjectile } from './SpellSystem';
 import { ProgressStore } from './ProgressStore';
+import { ComputedSkillModifiers, computeSkillModifiers, SkillUpgradeAllocation } from './SkillUpgradeTree';
 import { getWeaponActiveSkills } from './WeaponSkills';
 import { PixelAudio } from '../audio/PixelAudio';
 
@@ -74,10 +76,13 @@ export class GameEngine {
 
   private synergyHitCounter = 0;
   private autoCastGap = 0;
+  private p2AutoCastGap = 1.6;
   private bladeHitCooldowns = new Map<string, number>();
+  private skillCastCounts = new Map<string, number>();
 
-  // 3 Habilidades Ativas com Cooldown (determinadas pela Arma atual)
+  // 3 Habilidades Ativas com Cooldown (determinadas pela Arma atual) — para P1 e P2 no Coliseu!
   public skillCooldowns: [number, number, number] = [0, 0, 0];
+  public p2SkillCooldowns: [number, number, number] = [2.6, 5.2, 8.5];
 
   public waveInFloor = 1; // 1..3 mobs, 4 = Chefe do Andar
   public waveTransitionTimer = 0;
@@ -114,14 +119,30 @@ export class GameEngine {
     this.startInfiniteFarm();
   }
 
+  public getSkillsForCaster(ball: CasterBall): [ActiveSkillDef, ActiveSkillDef, ActiveSkillDef] {
+    const l = ball.loadout;
+    return getWeaponActiveSkills(
+      l.elementId,
+      l.archetype,
+      l.grimoireElement,
+      l.heroClass ?? 'conjurador',
+      l.offhandKind,
+      l.skillCooldownMult ?? 1.0,
+      l.skillUpgrades as Record<string, SkillUpgradeAllocation> | undefined
+    );
+  }
+
   public getActiveSkills(): [ActiveSkillDef, ActiveSkillDef, ActiveSkillDef] {
-    const l = this.p1 ? this.p1.loadout : this.store.computePlayerLoadout();
+    if (this.p1) return this.getSkillsForCaster(this.p1);
+    const l = this.store.computePlayerLoadout();
     return getWeaponActiveSkills(
       l.elementId,
       l.archetype,
       l.grimoireElement,
       l.heroClass ?? this.store.data.heroClass,
-      l.offhandKind
+      l.offhandKind,
+      l.skillCooldownMult ?? 1.0,
+      l.skillUpgrades as Record<string, SkillUpgradeAllocation> | undefined
     );
   }
 
@@ -138,6 +159,8 @@ export class GameEngine {
     this.p1.applyLiveLoadout(loadout);
     if (changedKit) {
       this.skillCooldowns = [0, 0, 0];
+    this.p2SkillCooldowns = [2.4, 4.8, 7.6];
+    this.p2AutoCastGap = 1.5;
     }
 
     const pal = this.p1.element.palette;
@@ -157,57 +180,121 @@ export class GameEngine {
     }
   }
 
-  // === DISPARO DAS 3 HABILIDADES ATIVAS DA ARMA ===
+  // === DISPARO DAS 3 HABILIDADES ATIVAS DA ARMA (SIMÉTRICO PARA P1 E P2 NO COLISEU!) ===
 
   public triggerActiveSkill(slot: 0 | 1 | 2): boolean {
     if (!this.p1 || !this.p1.alive || this.respawnTimer > 0) return false;
-    if (this.mode === 'coliseum' && this.coliseumWinner) return false;
-    if (this.skillCooldowns[slot] > 0) return false;
+    return this.triggerActiveSkillFor(this.p1, slot);
+  }
 
-    const skills = this.getActiveSkills();
+  private triggerActiveSkillFor(caster: CasterBall, slot: 0 | 1 | 2): boolean {
+    if (!caster || !caster.alive) return false;
+    if (this.mode === 'coliseum' && this.coliseumWinner) return false;
+
+    const cds = caster.side === 'p1' ? this.skillCooldowns : this.p2SkillCooldowns;
+    if (cds[slot] > 0) return false;
+
+    const skills = this.getSkillsForCaster(caster);
     const def = skills[slot];
 
-    // Precisa de ao menos um inimigo ativo na arena para skills ofensivas (sem mirar automaticamente!)
-    if (!this.hasActiveEnemy() && def.kind !== 'utility') return false;
+    // Precisa de ao menos um inimigo ativo na arena para skills ofensivas
+    const hasEnemy = caster.side === 'p1' ? this.hasActiveEnemy() : !!(this.p1 && this.p1.alive);
+    if (!hasEnemy && def.kind !== 'utility') return false;
 
-    this.skillCooldowns[slot] = def.cooldown;
-    this.audio.unlock();
-    this.p1.castFlash = 0.24;
+    cds[slot] = def.cooldown;
+    if (caster.side === 'p1') this.audio.unlock();
 
-    const p1 = this.p1;
-    const pal = p1.element.palette;
-    // Disparo 100% direcional conforme o ângulo atual do giro do personagem!
-    const angle = p1.aimAngle;
-    const projPoint = this.projectPointInDirection(p1.x, p1.y, angle, 78);
-    const tx = projPoint.x;
-    const ty = projPoint.y;
-    const sx = p1.x + Math.cos(angle) * (p1.radius + 6);
-    const sy = p1.y + Math.sin(angle) * (p1.radius + 6);
+    const rawAlloc = caster.loadout.skillUpgrades?.[def.id] as SkillUpgradeAllocation | undefined;
+    const mod = computeSkillModifiers(rawAlloc);
 
-    // Efeito limpo ao conjurar (sem poluir com textos gigantes de nome de skill!)
-    if (slot === 2) {
-      this.spawnMagicCircle(p1.x, p1.y, 34, def.color, def.secondaryColor ?? pal.highlight, 0.52);
-    }
-    this.spawnShockwave(p1.x, p1.y, slot === 2 ? 30 : 20, def.color, def.secondaryColor ?? '#ffffff');
-    this.spawnBurst(p1.x, p1.y, def.color, def.secondaryColor ?? '#ffffff', slot === 2 ? 8 : 5);
+    this.runSkillCast(caster, slot, def, mod, false);
 
-    const cls = p1.loadout.heroClass ?? 'conjurador';
-    if (cls !== 'conjurador') {
-      this.executeClassActiveSkill(cls, slot, p1, def.color, def.secondaryColor ?? pal.highlight, angle, sx, sy, tx, ty);
-    } else if (slot === 0) {
-      this.executeSkill1Offensive(p1, angle, sx, sy, tx, ty);
-    } else if (slot === 1) {
-      this.executeSkill2Utility(p1, def.color);
-    } else {
-      const syn = resolveElementSynergy(p1.elementId, p1.loadout.grimoireElement);
-      if (syn && !syn.isPureResonance) {
-        this.executeSynergySkill(p1, syn.fusedSkill.style, syn.color, syn.secondaryColor, angle, sx, sy, tx, ty);
-      } else {
-        this.executeSkill3Signature(p1, angle, sx, sy, tx, ty);
+    // Keystone [Eco de Conjuração]: a cada 2º uso dispara um Eco Fantasma 0.34s depois (60% poder)!
+    if (mod.hasEchoCast) {
+      const ck = `${caster.side}_${def.id}`;
+      const nextCount = (this.skillCastCounts.get(ck) ?? 0) + 1;
+      this.skillCastCounts.set(ck, nextCount);
+      if (nextCount % 2 === 0) {
+        const echoMod: ComputedSkillModifiers = {
+          ...mod,
+          powerMult: Number((mod.powerMult * 0.6).toFixed(2)),
+          hasEchoCast: false,
+        };
+        this.delayedActions.push({
+          timer: 0.34,
+          run: () => {
+            if (!caster.alive) return;
+            if (this.mode === 'coliseum' && this.coliseumWinner) return;
+            this.runSkillCast(caster, slot, def, echoMod, true);
+          },
+        });
       }
     }
 
     return true;
+  }
+
+  private runSkillCast(
+    caster: CasterBall,
+    slot: 0 | 1 | 2,
+    def: ActiveSkillDef,
+    mod: ComputedSkillModifiers,
+    isEcho: boolean
+  ): void {
+    caster.castFlash = isEcho ? 0.16 : 0.24;
+    const pal = caster.element.palette;
+    const angle = caster.aimAngle;
+    const projPoint = this.projectPointInDirection(caster.x, caster.y, angle, Math.round(78 * (0.9 + mod.sizeMult * 0.1)));
+    const tx = projPoint.x;
+    const ty = projPoint.y;
+    const sx = caster.x + Math.cos(angle) * (caster.radius + 6);
+    const sy = caster.y + Math.sin(angle) * (caster.radius + 6);
+
+    if (slot === 2 && !isEcho) {
+      this.spawnMagicCircle(caster.x, caster.y, Math.round(34 * mod.sizeMult), def.color, def.secondaryColor ?? pal.highlight, 0.52);
+    }
+    this.spawnShockwave(caster.x, caster.y, Math.round((slot === 2 ? 28 : 19) * mod.sizeMult), def.color, def.secondaryColor ?? '#ffffff');
+    if (mod.hasOvercharge) {
+      this.spawnImpact(caster.x, caster.y, 'crit', def.color, '#ffffff', 0.22);
+    }
+
+    const cls = caster.loadout.heroClass ?? 'conjurador';
+    if (cls !== 'conjurador') {
+      this.executeClassActiveSkill(cls, slot, caster, def.color, def.secondaryColor ?? pal.highlight, angle, sx, sy, tx, ty, mod);
+    } else if (slot === 0) {
+      this.executeSkill1Offensive(caster, angle, sx, sy, tx, ty, mod);
+    } else if (slot === 1) {
+      this.executeSkill2Utility(caster, def.color, mod);
+    } else {
+      const syn = resolveElementSynergy(caster.elementId, caster.loadout.grimoireElement);
+      if (syn && !syn.isPureResonance) {
+        this.executeSynergySkill(caster, syn.fusedSkill.style, syn.color, syn.secondaryColor, angle, sx, sy, tx, ty, mod);
+      } else {
+        this.executeSkill3Signature(caster, angle, sx, sy, tx, ty, mod);
+      }
+    }
+  }
+
+  /** Alvo mais próximo — usado EXCLUSIVAMENTE por habilidades de teleporte/investida! */
+  private findNearestTargetFor(caster: CasterBall): { x: number; y: number } | null {
+    if (this.mode === 'coliseum') {
+      const opp = caster.side === 'p1' ? this.p2 : this.p1;
+      return opp && opp.alive ? { x: opp.x, y: opp.y } : null;
+    }
+    if (caster.side === 'p2') {
+      return this.p1 && this.p1.alive ? { x: this.p1.x, y: this.p1.y } : null;
+    }
+    let best: MobEntity | null = null;
+    let bestD = Infinity;
+    for (const m of this.mobs) {
+      if (m.hp <= 0) continue;
+      const d = Math.hypot(m.x - caster.x, m.y - caster.y);
+      if (d < bestD) {
+        bestD = d;
+        best = m;
+      }
+    }
+    return best ? { x: best.x, y: best.y } : null;
   }
 
   private hasActiveEnemy(): boolean {
@@ -225,77 +312,102 @@ export class GameEngine {
   private executeClassActiveSkill(
     cls: 'guerreiro' | 'atirador' | 'assassino',
     slot: 0 | 1 | 2,
-    p1: CasterBall,
+    caster: CasterBall,
     c1: string,
     c2: string,
     angle: number,
     sx: number,
     sy: number,
     tx: number,
-    ty: number
+    ty: number,
+    mod: ComputedSkillModifiers
   ): void {
-    const el = p1.elementId;
-    const baseDmg = Math.max(8, Math.round(p1.scaledPrimaryDamage));
-    const offKind = p1.loadout.offhandKind;
+    const el = caster.elementId;
+    const side = caster.side;
+    const skMult = (caster.loadout.skillPowerMult ?? 1.0) * mod.powerMult;
+    const sz = mod.sizeMult;
+    const kbMult = mod.utilityMult;
+    const baseDmg = Math.max(8, Math.round(caster.scaledPrimaryDamage * skMult));
+    const offKind = caster.loadout.offhandKind;
 
     if (cls === 'guerreiro') {
       const dual = offKind === 'espada_sec';
       if (slot === 0) {
-        this.audio.playHit(true);
-        this.screenShake = Math.max(this.screenShake, 0.12);
-        if (dual) {
-          // CORTE DUPLO CRUZADO (Duas Espadas!)
-          this.spawnSlashArc(p1.x, p1.y, 54, angle - 1.25, angle + 1.25, c1, '#ffffff', 9, 0.25);
-          this.spawnSlashArc(p1.x, p1.y, 48, angle + 1.25, angle - 1.25, c2, '#ffffff', 8, 0.28);
-          this.applyConeSlashDamage(p1, angle, 64, 1.35, Math.round(baseDmg * 1.4), el, 115);
-        } else {
-          // CORTE COLOSSAL (Espada + Escudo)
-          this.spawnSlashArc(p1.x, p1.y, 58, angle - 1.35, angle + 1.35, c1, '#ffffff', 10, 0.28);
-          this.spawnSlashArc(p1.x, p1.y, 44, angle - 1.1, angle + 1.1, c2, '#ffffff', 5, 0.22);
-          this.applyConeSlashDamage(p1, angle, 70, 1.5, Math.round(baseDmg * 1.35), el, 165);
+        const doSlash = (ang: number, scaleDmg = 1) => {
+          this.audio.playHit(true);
+          this.screenShake = Math.max(this.screenShake, 0.1);
+          if (dual) {
+            this.spawnSlashArc(caster.x, caster.y, Math.round(52 * sz), ang - 1.25, ang + 1.25, c1, '#ffffff', Math.round(7 * sz), 0.24);
+            this.spawnSlashArc(caster.x, caster.y, Math.round(46 * sz), ang + 1.25, ang - 1.25, c2, '#ffffff', Math.round(6 * sz), 0.26);
+            this.applyConeSlashDamage(caster, ang, Math.round(64 * sz), 1.35, Math.round(baseDmg * 1.35 * scaleDmg), el, Math.round(110 * kbMult));
+          } else {
+            this.spawnSlashArc(caster.x, caster.y, Math.round(56 * sz), ang - 1.35, ang + 1.35, c1, '#ffffff', Math.round(8 * sz), 0.26);
+            this.applyConeSlashDamage(caster, ang, Math.round(68 * sz), 1.45, Math.round(baseDmg * 1.32 * scaleDmg), el, Math.round(155 * kbMult));
+          }
+        };
+        doSlash(angle, 1);
+        for (let ex = 1; ex <= mod.extraCount; ex++) {
+          this.delayedActions.push({
+            timer: ex * 0.14,
+            run: () => {
+              if (caster.alive) doSlash(caster.aimAngle, 0.9);
+            },
+          });
         }
       } else if (slot === 1) {
         this.audio.playHeal();
+        if (mod.hasOvercharge) {
+          caster.clearStatus('freeze');
+          caster.clearStatus('burn');
+          caster.clearStatus('poison');
+        }
+        const homingPt = this.findNearestTargetFor(caster) ?? { x: tx, y: ty };
         if (dual) {
-          // INVESTIDA FURIOSA (Duas Espadas)
-          this.dashWithAfterimages(p1, tx, ty, 0.78, c1);
-          p1.addStatus('haste', 3.4);
-          this.spawnSlashArc(p1.x, p1.y, 46, 0, Math.PI * 2, c1, '#ffffff', 7, 0.26);
-          this.applyAreaDamageAround(p1.x, p1.y, 58, Math.round(baseDmg * 1.2), el, 95);
+          this.dashWithAfterimages(caster, homingPt.x, homingPt.y, 0.72, c1);
+          caster.addStatus('haste', 3.4 * kbMult);
+          this.spawnSlashArc(caster.x, caster.y, Math.round(44 * sz), 0, Math.PI * 2, c1, '#ffffff', Math.round(6 * sz), 0.24);
+          this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(56 * sz), Math.round(baseDmg * 1.15), el, Math.round(95 * kbMult));
         } else {
-          // MURALHA DE AÇO (Espada + Escudo)
-          const sh = p1.addShield(Math.round(32 + p1.maxHp * 0.15));
-          if (sh > 0) this.spawnFloat(p1.x, p1.y - 12, `+${sh} ESC`, '#73eff7');
-          this.dashWithAfterimages(p1, tx, ty, 0.68, c1);
-          this.spawnMagicCircle(p1.x, p1.y, 42, c1, c2, 0.5);
-          this.spawnShockwave(p1.x, p1.y, 62, c1, '#ffffff');
-          this.applyAreaDamageAround(p1.x, p1.y, 68, Math.round(baseDmg * 1.1), el, 170);
+          const sh = caster.addShield(Math.round((30 + caster.maxHp * 0.14) * skMult));
+          if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, '#73eff7');
+          this.dashWithAfterimages(caster, homingPt.x, homingPt.y, 0.64, c1);
+          this.spawnShockwave(caster.x, caster.y, Math.round(58 * sz), c1, '#ffffff');
+          this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(64 * sz), Math.round(baseDmg * 1.08), el, Math.round(160 * kbMult));
+        }
+        if (mod.extraCount > 0) {
+          this.delayedActions.push({
+            timer: 0.16,
+            run: () => {
+              if (!caster.alive) return;
+              this.spawnShockwave(caster.x, caster.y, Math.round(52 * sz), c2, '#ffffff');
+              this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(54 * sz), Math.round(baseDmg * 0.75), el, Math.round(90 * kbMult));
+            },
+          });
         }
       } else {
         this.audio.playUltimate();
-        this.screenShake = Math.max(this.screenShake, 0.15);
-        const bladeCount = dual ? 4 : 3;
-        this.spawnSlashArc(p1.x, p1.y, 60, 0, Math.PI * 2, c1, '#ffffff', 9, 0.34);
+        this.screenShake = Math.max(this.screenShake, 0.14);
+        const bladeCount = (dual ? 4 : 3) + mod.extraCount;
+        this.spawnSlashArc(caster.x, caster.y, Math.round(58 * sz), 0, Math.PI * 2, c1, '#ffffff', Math.round(7 * sz), 0.3);
         if (!dual) {
-          const sh = p1.addShield(Math.round(28 + p1.maxHp * 0.1));
-          if (sh > 0) this.spawnFloat(p1.x, p1.y - 12, `+${sh} ESC`, '#ffe07d');
-          this.spawnSkyStrike(tx, ty, c2, c1, 'pillar', 36);
-        } else {
-          this.spawnSlashArc(p1.x, p1.y, 44, Math.PI, Math.PI * 3, c2, '#ffffff', 7, 0.3);
+          const sh = caster.addShield(Math.round((26 + caster.maxHp * 0.1) * skMult));
+          if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, '#ffe07d');
+          this.spawnSkyStrike(tx, ty, c2, c1, 'pillar', Math.round(34 * sz));
         }
-        this.applyAreaDamageAround(p1.x, p1.y, 66, Math.round(baseDmg * 1.15), el, 125);
+        this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(64 * sz), Math.round(baseDmg * 1.15), el, Math.round(120 * kbMult));
+        const bladeLife = Number((4.5 * kbMult).toFixed(2));
         for (let i = 0; i < bladeCount; i++) {
           this.orbitBlades.push({
-            owner: 'p1',
+            owner: side,
             angle: (Math.PI * 2 * i) / bladeCount,
-            radius: dual ? 34 : 30,
-            speed: dual ? 9.2 : 6.4,
-            damage: Math.max(6, Math.round(baseDmg * (dual ? 0.54 : 0.48))),
+            radius: Math.round((dual ? 34 : 30) * (0.9 + sz * 0.12)),
+            speed: dual ? 8.8 : 6.2,
+            damage: Math.max(6, Math.round(baseDmg * (dual ? 0.5 : 0.46))),
             element: el,
             color: c1,
             secondaryColor: c2,
-            life: 4.6,
-            maxLife: 4.6,
+            life: bladeLife,
+            maxLife: bladeLife,
             hitCooldown: 0,
             style: dual ? 'sword' : 'rune',
           });
@@ -309,76 +421,97 @@ export class GameEngine {
       if (slot === 0) {
         this.audio.playCast('luz');
         if (sniper) {
-          // DISPARO PERFURANTE (Luneta Sniper)
-          this.screenShake = Math.max(this.screenShake, 0.1);
-          this.fireBeam(p1, angle, Math.round(baseDmg * 1.5), c1, '#ffffff', 7);
-          this.spawnBurst(sx, sy, c1, '#ffffff', 16);
+          this.screenShake = Math.max(this.screenShake, 0.09);
+          const beamAngles = this.getSpreadAngles(angle, mod.extraCount);
+          for (const a of beamAngles) {
+            this.fireBeam(caster, a, Math.round(baseDmg * 1.55), c1, '#ffffff', Math.round(7 * sz));
+          }
+          this.spawnImpact(sx, sy, 'crit', c1, '#ffffff', 0.2);
         } else {
-          // SARAIVADA TRIPLA (Aljava)
-          [-0.22, 0, 0.22].forEach((off) =>
+          const fanCount = 3 + mod.extraCount;
+          const step = 0.2;
+          for (let i = 0; i < fanCount; i++) {
+            const off = (i - (fanCount - 1) * 0.5) * step;
             this.projectiles.push(
               new SpellProjectile({
-                owner: 'p1',
+                owner: side,
                 element: el,
                 style: 'crystal_shard',
                 x: sx,
                 y: sy,
-                vx: Math.cos(angle + off) * 300,
-                vy: Math.sin(angle + off) * 300,
-                radius: 5,
-                damage: Math.round(baseDmg * 0.62),
-                life: 2.0,
+                vx: Math.cos(angle + off) * 295,
+                vy: Math.sin(angle + off) * 295,
+                radius: Math.round(5 * sz),
+                visualScale: sz,
+                bouncesLeft: mod.extraBounces,
+                damage: Math.round(baseDmg * 0.72),
+                life: 2.1,
               })
-            )
-          );
+            );
+          }
         }
       } else if (slot === 1) {
         this.audio.playCast('vento');
+        if (mod.hasOvercharge) {
+          caster.clearStatus('freeze');
+          caster.clearStatus('burn');
+          caster.clearStatus('poison');
+        }
         const perp = angle + (Math.random() < 0.5 ? Math.PI * 0.65 : -Math.PI * 0.65);
-        this.dashWithAfterimages(p1, p1.x + Math.cos(perp) * 46, p1.y + Math.sin(perp) * 46, 1.0, c1);
-        p1.addStatus('haste', 3.2);
+        this.dashWithAfterimages(caster, caster.x + Math.cos(perp) * 46 * sz, caster.y + Math.sin(perp) * 46 * sz, 1.0, c1);
+        caster.addStatus('haste', 3.2 * kbMult);
         if (sniper) {
-          p1.addUltCharge(18);
-          this.fireBeam(p1, angle, Math.round(baseDmg * 0.9), c1, '#ffffff', 4);
+          caster.addUltCharge(18);
+          for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
+            this.fireBeam(caster, a, Math.round(baseDmg * 1.0), c1, '#ffffff', Math.round(4 * sz));
+          }
         } else {
-          [-0.2, 0, 0.2].forEach((off) =>
+          const fanCount = 3 + mod.extraCount;
+          for (let i = 0; i < fanCount; i++) {
+            const off = (i - (fanCount - 1) * 0.5) * 0.19;
             this.projectiles.push(
               new SpellProjectile({
-                owner: 'p1',
+                owner: side,
                 element: el,
                 style: 'crystal_shard',
-                x: p1.x,
-                y: p1.y,
-                vx: Math.cos(angle + off) * 285,
-                vy: Math.sin(angle + off) * 285,
-                radius: 5,
-                damage: Math.round(baseDmg * 0.52),
+                x: caster.x,
+                y: caster.y,
+                vx: Math.cos(angle + off) * 280,
+                vy: Math.sin(angle + off) * 280,
+                radius: Math.round(5 * sz),
+                visualScale: sz,
+                bouncesLeft: mod.extraBounces,
+                damage: Math.round(baseDmg * 0.6),
                 life: 2.0,
               })
-            )
-          );
+            );
+          }
         }
       } else {
         this.audio.playUltimate();
-        this.spawnMagicCircle(tx, ty, 50, c1, c2, 1.0);
+        this.spawnMagicCircle(tx, ty, Math.round(46 * sz), c1, c2, 0.9);
         if (sniper) {
-          // DISPARO ORBITAL (Luneta Sniper!)
-          this.spawnSkyStrike(tx, ty, c1, c2, 'pillar', 42);
-          this.applyAreaDamageAround(tx, ty, 56, Math.round(baseDmg * 1.15), el, 90);
-          [-0.14, 0, 0.14].forEach((o) => this.fireBeam(p1, angle + o, Math.round(baseDmg * 0.72), c1, '#ffffff', 5));
+          this.spawnSkyStrike(tx, ty, c1, c2, 'pillar', Math.round(40 * sz));
+          this.applyAreaDamageAround(caster, tx, ty, Math.round(54 * sz), Math.round(baseDmg * 1.2), el, Math.round(90 * kbMult));
+          const bCount = 3 + mod.extraCount;
+          for (let i = 0; i < bCount; i++) {
+            const o = (i - (bCount - 1) * 0.5) * 0.14;
+            this.fireBeam(caster, angle + o, Math.round(baseDmg * 0.78), c1, '#ffffff', Math.round(5 * sz));
+          }
         } else {
-          // CHUVA DE 10 FLECHAS (Aljava!)
-          for (let i = 0; i < 10; i++) {
+          const arrowCount = 8 + mod.extraCount * 3;
+          for (let i = 0; i < arrowCount; i++) {
             this.delayedActions.push({
-              timer: i * 0.08,
+              timer: i * 0.085,
               run: () => {
-                if (!p1.alive) return;
-                const rx = Math.max(BOUNDS.left + 16, Math.min(BOUNDS.right - 16, tx + (Math.random() - 0.5) * 70));
-                const ry = Math.max(BOUNDS.top + 16, Math.min(BOUNDS.bottom - 16, ty + (Math.random() - 0.5) * 70));
-                this.spawnSkyStrike(rx, ry, c1, c2, 'arrow', 22);
-                this.spawnShockwave(rx, ry, 24, c1, '#ffffff');
+                if (!caster.alive) return;
+                const spread = 66 * sz;
+                const rx = Math.max(BOUNDS.left + 16, Math.min(BOUNDS.right - 16, tx + (Math.random() - 0.5) * spread));
+                const ry = Math.max(BOUNDS.top + 16, Math.min(BOUNDS.bottom - 16, ty + (Math.random() - 0.5) * spread));
+                this.spawnSkyStrike(rx, ry, c1, c2, 'arrow', Math.round(22 * sz));
+                this.spawnImpact(rx, ry, 'hit', c1, '#ffffff', 0.18);
                 this.audio.playHit(i % 2 === 0);
-                this.applyAreaDamageAround(rx, ry, 34, Math.round(baseDmg * 0.42), el, 35);
+                this.applyAreaDamageAround(caster, rx, ry, Math.round(34 * sz), Math.round(baseDmg * 0.46), el, Math.round(35 * kbMult));
               },
             });
           }
@@ -387,59 +520,75 @@ export class GameEngine {
       return;
     }
 
-    // ASSASSINO (100% direcional ao longo do giro, sem teleporte teleguiado!)
+    // ASSASSINO — Habilidades de TELEPORTE são teleguiadas diretamente no inimigo!
     const toxic = offKind === 'veneno';
     if (slot === 0) {
-      this.audio.playHit(true);
-      this.dashWithAfterimages(p1, tx, ty, 0.82, c1);
-      this.spawnSlashArc(p1.x, p1.y, 40, angle - 0.9, angle + 0.9, c1, '#ffffff', 8, 0.26);
-      this.spawnSlashArc(p1.x, p1.y, 40, angle + Math.PI - 0.9, angle + Math.PI + 0.9, c2, '#ffffff', 8, 0.26);
-      this.spawnBurst(p1.x, p1.y, c1, c2, 12);
-      if (toxic) this.spawnHazard('acid', 'p1', 'veneno', p1.x, p1.y, 26, 2.6);
-      this.applyAreaDamageAround(p1.x, p1.y, 48, Math.round(baseDmg * 1.4), toxic ? 'veneno' : el, 75);
+      const doBlinkSlash = (scaleDmg = 1) => {
+        this.audio.playHit(true);
+        const tgt = this.findNearestTargetFor(caster) ?? { x: tx, y: ty };
+        const tpAng = Math.atan2(tgt.y - caster.y, tgt.x - caster.x);
+        this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.86, c1);
+        this.spawnSlashArc(tgt.x, tgt.y, Math.round(38 * sz), tpAng - 0.9, tpAng + 0.9, c1, '#ffffff', Math.round(7 * sz), 0.24);
+        this.spawnSlashArc(tgt.x, tgt.y, Math.round(38 * sz), tpAng + Math.PI - 0.9, tpAng + Math.PI + 0.9, c2, '#ffffff', Math.round(7 * sz), 0.24);
+        this.spawnImpact(tgt.x, tgt.y, 'crit', c1, c2, 0.24);
+        if (toxic) this.spawnHazard('acid', side, 'veneno', tgt.x, tgt.y, Math.round(26 * sz), 2.6 * kbMult);
+        this.applyAreaDamageAround(caster, tgt.x, tgt.y, Math.round(46 * sz), Math.round(baseDmg * 1.4 * scaleDmg), toxic ? 'veneno' : el, Math.round(75 * kbMult));
+      };
+      doBlinkSlash(1);
+      for (let ex = 1; ex <= mod.extraCount; ex++) {
+        this.delayedActions.push({
+          timer: ex * 0.16,
+          run: () => {
+            if (caster.alive) doBlinkSlash(0.85);
+          },
+        });
+      }
     } else if (slot === 1) {
       this.audio.playHeal();
-      const h = p1.heal(Math.round(p1.maxHp * (toxic ? 0.14 : 0.1)));
-      if (h > 0) this.spawnFloat(p1.x, p1.y - 12, `+${h} HP`, '#56c473');
-      p1.clearStatus('freeze');
-      p1.clearStatus('burn');
-      p1.addStatus('haste', 2.8);
-      const dagCount = toxic ? 2 : 3;
+      const h = caster.heal(Math.round(caster.maxHp * (toxic ? 0.14 : 0.1) * skMult));
+      if (h > 0) this.spawnFloat(caster.x, caster.y - 12, `+${h} HP`, '#56c473');
+      caster.clearStatus('freeze');
+      caster.clearStatus('burn');
+      if (mod.hasOvercharge) caster.clearStatus('poison');
+      caster.addStatus('haste', 2.8 * kbMult);
+      const dagCount = (toxic ? 2 : 3) + mod.extraCount;
+      const dagLife = Number((4.3 * kbMult).toFixed(2));
       for (let i = 0; i < dagCount; i++) {
         this.orbitBlades.push({
-          owner: 'p1',
+          owner: side,
           angle: (Math.PI * 2 * i) / dagCount,
-          radius: 30,
+          radius: Math.round(30 * (0.9 + sz * 0.12)),
           speed: 10.2,
           damage: Math.max(5, Math.round(baseDmg * 0.45)),
           element: toxic ? 'veneno' : el,
           color: c1,
           secondaryColor: c2,
-          life: 4.3,
-          maxLife: 4.3,
+          life: dagLife,
+          maxLife: dagLife,
           hitCooldown: 0,
           style: 'dagger',
         });
       }
     } else {
       this.audio.playUltimate();
-      for (let step = 0; step < 3; step++) {
+      const steps = 3 + mod.extraCount;
+      for (let step = 0; step < steps; step++) {
         this.delayedActions.push({
-          timer: step * 0.18,
+          timer: step * 0.17,
           run: () => {
-            if (!p1.alive) return;
-            const dashAng = p1.aimAngle;
-            const pt = this.projectPointInDirection(p1.x, p1.y, dashAng, 68);
-            this.dashWithAfterimages(p1, pt.x, pt.y, 0.92, step % 2 === 0 ? c1 : c2);
-            this.spawnSlashArc(p1.x, p1.y, 44, dashAng - 1.1, dashAng + 1.1, c1, '#ffffff', 9, 0.25);
-            this.spawnShockwave(p1.x, p1.y, 34, c2, '#ffffff');
-            if (toxic) this.spawnHazard('acid', 'p1', 'veneno', p1.x, p1.y, 26, 2.6);
+            if (!caster.alive) return;
+            const tgt = this.findNearestTargetFor(caster) ?? this.projectPointInDirection(caster.x, caster.y, caster.aimAngle, 64);
+            const dashAng = Math.atan2(tgt.y - caster.y, tgt.x - caster.x);
+            this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.88, step % 2 === 0 ? c1 : c2);
+            this.spawnSlashArc(tgt.x, tgt.y, Math.round(42 * sz), dashAng - 1.1, dashAng + 1.1, c1, '#ffffff', Math.round(7 * sz), 0.24);
+            this.spawnImpact(tgt.x, tgt.y, step === steps - 1 ? 'burst' : 'crit', c1, c2, 0.24);
+            if (toxic) this.spawnHazard('acid', side, 'veneno', tgt.x, tgt.y, Math.round(26 * sz), 2.6 * kbMult);
             this.audio.playHit(true);
-            this.screenShake = Math.max(this.screenShake, 0.1);
-            const hitDmg = Math.round(baseDmg * (step === 2 ? 1.05 : 0.72));
-            this.applyAreaDamageAround(p1.x, p1.y, 48, hitDmg, toxic ? 'veneno' : el, 75);
-            if (step === 2) {
-              this.spawnSkyStrike(p1.x, p1.y, c1, c2, 'pillar', 34);
+            this.screenShake = Math.max(this.screenShake, 0.09);
+            const hitDmg = Math.round(baseDmg * (step === steps - 1 ? 1.02 : 0.68));
+            this.applyAreaDamageAround(caster, tgt.x, tgt.y, Math.round(46 * sz), hitDmg, toxic ? 'veneno' : el, Math.round(70 * kbMult));
+            if (step === steps - 1) {
+              this.spawnSkyStrike(tgt.x, tgt.y, c1, c2, 'pillar', Math.round(32 * sz));
             }
           },
         });
@@ -468,7 +617,7 @@ export class GameEngine {
   }
 
   private applyConeSlashDamage(
-    p1: CasterBall,
+    caster: CasterBall,
     dirAngle: number,
     maxDist: number,
     halfConeRad: number,
@@ -476,9 +625,20 @@ export class GameEngine {
     el: ElementId,
     knockback: number
   ): void {
+    if (this.mode === 'coliseum' && this.p2) {
+      const opp = caster.side === 'p1' ? this.p2 : this.p1;
+      if (opp.alive) {
+        const d = Math.hypot(opp.x - caster.x, opp.y - caster.y);
+        if (d <= maxDist + opp.radius + 14) {
+          this.damageCaster(caster, opp, el, dmg, knockback, true);
+        }
+      }
+      return;
+    }
+    if (caster.side !== 'p1') return;
     for (const m of [...this.mobs]) {
-      const dx = m.x - p1.x;
-      const dy = m.y - p1.y;
+      const dx = m.x - caster.x;
+      const dy = m.y - caster.y;
       const d = Math.hypot(dx, dy);
       if (d > maxDist + m.radius) continue;
       let diff = Math.atan2(dy, dx) - dirAngle;
@@ -489,137 +649,175 @@ export class GameEngine {
           m.vx += (dx / d) * knockback;
           m.vy += (dy / d) * knockback;
         }
-        this.damageMob(m, dmg, el, true, p1);
-      }
-    }
-    if (this.mode === 'coliseum' && this.p2 && this.p2.alive) {
-      const d = Math.hypot(this.p2.x - p1.x, this.p2.y - p1.y);
-      if (d <= maxDist + this.p2.radius + 14) {
-        this.damageCaster(p1, this.p2, el, dmg, knockback, true);
+        this.damageMob(m, dmg, el, true, caster);
       }
     }
   }
 
   private executeSkill1Offensive(
-    p1: CasterBall,
+    caster: CasterBall,
     angle: number,
     sx: number,
     sy: number,
     tx: number,
-    ty: number
+    ty: number,
+    mod: ComputedSkillModifiers
   ): void {
-    const el = p1.elementId;
-    // Balanceado: ~1.12x do dano primário (complementa sem eclipsar ataques principais)
-    const dmg = Math.max(6, Math.round(p1.scaledPrimaryDamage * 1.12));
+    const el = caster.elementId;
+    const side = caster.side;
+    const skMult = (caster.loadout.skillPowerMult ?? 1.0) * mod.powerMult;
+    const sz = mod.sizeMult;
+    const kbMult = mod.utilityMult;
+    const dmg = Math.max(6, Math.round(caster.scaledPrimaryDamage * 1.15 * skMult));
+    const fanAngles = this.getSpreadAngles(angle, mod.extraCount);
     this.audio.playCast(el);
 
     if (el === 'fogo') {
-      // Meteoro Escarlate caindo à frente na direção do giro!
-      this.spawnSkyStrike(tx, ty, '#e43b44', '#feae34', 'meteor', 26);
-      this.applyAreaDamageAround(tx, ty, 42, dmg, 'fogo', 65);
+      const count = 1 + mod.extraCount;
+      for (let i = 0; i < count; i++) {
+        this.delayedActions.push({
+          timer: i * 0.14,
+          run: () => {
+            if (!caster.alive) return;
+            const pt = i === 0 ? { x: tx, y: ty } : this.projectPointInDirection(caster.x, caster.y, caster.aimAngle + (i % 2 === 0 ? -0.25 : 0.25), 76 + i * 16);
+            this.spawnSkyStrike(pt.x, pt.y, '#e43b44', '#feae34', 'meteor', Math.round(26 * sz));
+            this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(42 * sz), dmg, 'fogo', Math.round(65 * kbMult));
+          },
+        });
+      }
     } else if (el === 'agua') {
-      // Lança de Maré ampla e limpa (linha reta!)
-      this.projectiles.push(
-        new SpellProjectile({
-          owner: 'p1',
-          element: 'agua',
-          style: 'water_wave',
-          x: sx,
-          y: sy,
-          vx: Math.cos(angle) * 185,
-          vy: Math.sin(angle) * 185,
-          radius: 10,
-          damage: dmg,
-          life: 2.2,
-          knockback: 120,
-        })
-      );
+      for (const a of fanAngles) {
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: side,
+            element: 'agua',
+            style: 'water_wave',
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 185,
+            vy: Math.sin(a) * 185,
+            radius: Math.round(10 * sz),
+            visualScale: sz,
+            bouncesLeft: mod.extraBounces,
+            damage: dmg,
+            life: 2.3,
+            knockback: Math.round(120 * kbMult),
+          })
+        );
+      }
     } else if (el === 'terra') {
-      // Pilar Tectônico à frente + Escudo de Pedra
-      p1.addShield(Math.round(16 + p1.maxHp * 0.05));
-      this.spawnShockwave(tx, ty, 38, '#e4a672', '#ffffff');
-      this.applyAreaDamageAround(tx, ty, 46, dmg, 'terra', 90);
+      caster.addShield(Math.round((16 + caster.maxHp * 0.05) * skMult));
+      const count = 1 + mod.extraCount;
+      for (let i = 0; i < count; i++) {
+        const pt = i === 0 ? { x: tx, y: ty } : this.projectPointInDirection(caster.x, caster.y, angle + (i % 2 === 0 ? -0.35 : 0.35), 72 + i * 14);
+        this.spawnShockwave(pt.x, pt.y, Math.round(38 * sz), '#e4a672', '#ffffff');
+        this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(46 * sz), dmg, 'terra', Math.round(90 * kbMult));
+      }
     } else if (el === 'vento') {
-      // Arco Ciclônico esmeralda + 1 lâmina ricocheteante em linha reta
-      this.spawnSlashArc(p1.x, p1.y, 46, angle - 1.0, angle + 1.0, '#63c74d', '#ffffff', 7, 0.26);
-      this.projectiles.push(
-        new SpellProjectile({
-          owner: 'p1',
-          element: 'vento',
-          style: 'wind_blade',
-          x: sx,
-          y: sy,
-          vx: Math.cos(angle) * 215,
-          vy: Math.sin(angle) * 215,
-          radius: 6,
-          damage: Math.round(dmg * 0.9),
-          life: 2.2,
-          bouncesLeft: 2,
-        })
-      );
+      this.spawnSlashArc(caster.x, caster.y, Math.round(46 * sz), angle - 1.0, angle + 1.0, '#63c74d', '#ffffff', Math.round(6 * sz), 0.24);
+      for (const a of fanAngles) {
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: side,
+            element: 'vento',
+            style: 'wind_blade',
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 215,
+            vy: Math.sin(a) * 215,
+            radius: Math.round(6 * sz),
+            visualScale: sz,
+            damage: Math.round(dmg * 0.9),
+            life: 2.3,
+            bouncesLeft: 2 + mod.extraBounces,
+          })
+        );
+      }
     } else if (el === 'raio') {
-      // Relâmpago Fulminante direcional (sem auto-mira!)
-      this.fireDirectionalLightning(p1, angle, dmg, false);
+      for (const a of fanAngles) {
+        this.fireDirectionalLightning(caster, a, dmg, mod.hasOvercharge);
+      }
     } else if (el === 'luz') {
-      // Lança Radiante perfurante cristalina na direção do giro
-      this.fireBeam(p1, angle, dmg, '#ffcd75', '#ffffff', 5);
+      for (const a of fanAngles) {
+        this.fireBeam(caster, a, dmg, '#ffcd75', '#ffffff', Math.round(5 * sz));
+      }
     } else if (el === 'sombra') {
-      // Foice do Vácuo: corte crescente sombrio à frente com dreno!
-      this.spawnSlashArc(tx, ty, 36, angle - 1.1, angle + 1.1, '#b567d4', '#f2b8ff', 7, 0.28);
-      this.applyAreaDamageAround(tx, ty, 44, dmg, 'sombra', 55);
-      p1.heal(Math.max(2, Math.round(dmg * 0.22)));
+      const count = 1 + mod.extraCount;
+      for (let i = 0; i < count; i++) {
+        this.delayedActions.push({
+          timer: i * 0.13,
+          run: () => {
+            if (!caster.alive) return;
+            const pt = i === 0 ? { x: tx, y: ty } : this.projectPointInDirection(caster.x, caster.y, caster.aimAngle, 74);
+            this.spawnSlashArc(pt.x, pt.y, Math.round(36 * sz), caster.aimAngle - 1.1, caster.aimAngle + 1.1, '#b567d4', '#f2b8ff', Math.round(6 * sz), 0.26);
+            this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(44 * sz), dmg, 'sombra', Math.round(55 * kbMult));
+            caster.heal(Math.max(2, Math.round(dmg * 0.22)));
+          },
+        });
+      }
     } else {
-      // Dardo Corrosivo concentrado em linha reta
-      this.projectiles.push(
-        new SpellProjectile({
-          owner: 'p1',
-          element: 'veneno',
-          style: 'acid_glob',
-          x: sx,
-          y: sy,
-          vx: Math.cos(angle) * 180,
-          vy: Math.sin(angle) * 180,
-          radius: 7,
-          damage: dmg,
-          life: 2.2,
-        })
-      );
+      for (const a of fanAngles) {
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: side,
+            element: 'veneno',
+            style: 'acid_glob',
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 180,
+            vy: Math.sin(a) * 180,
+            radius: Math.round(7 * sz),
+            visualScale: sz,
+            bouncesLeft: mod.extraBounces,
+            damage: dmg,
+            life: 2.3,
+          })
+        );
+      }
     }
   }
 
-  private executeSkill2Utility(p1: CasterBall, color: string): void {
-    const arch = p1.loadout.archetype;
+  private executeSkill2Utility(caster: CasterBall, color: string, mod: ComputedSkillModifiers): void {
+    const arch = caster.loadout.archetype;
+    const skMult = (caster.loadout.skillPowerMult ?? 1.0) * mod.powerMult;
+    const sz = mod.sizeMult;
+    const durMult = mod.utilityMult;
     this.audio.playHeal();
-    this.spawnBurst(p1.x, p1.y, color, '#ffffff', 12);
+    this.spawnImpact(caster.x, caster.y, mod.hasOvercharge ? 'crit' : 'hit', color, '#ffffff', 0.22);
+
+    if (mod.hasOvercharge) {
+      caster.clearStatus('freeze');
+      caster.clearStatus('burn');
+      caster.clearStatus('poison');
+    }
 
     if (arch === 'cajado') {
-      // Barreira Rúnica: escudo + pulso repulsor
-      const sh = p1.addShield(Math.round(18 + p1.maxHp * 0.1));
-      if (sh > 0) this.spawnFloat(p1.x, p1.y - 10, `+${sh} ESC`, '#73eff7');
-      this.pushEnemiesAway(p1.x, p1.y, 75, 130);
+      const sh = caster.addShield(Math.round((18 + caster.maxHp * 0.1) * skMult));
+      if (sh > 0) this.spawnFloat(caster.x, caster.y - 10, `+${sh} ESC`, '#73eff7');
+      this.pushEnemiesAway(caster, caster.x, caster.y, Math.round(75 * sz), Math.round(130 * durMult));
+      if (mod.extraCount > 0) {
+        this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(62 * sz), Math.round(caster.scaledPrimaryDamage * 0.55 * mod.extraCount), caster.elementId, Math.round(90 * durMult));
+      }
     } else if (arch === 'grimorio') {
-      // Ritmo Arcano: aceleração 3.2s + carga ult
-      p1.addStatus('haste', 3.2);
-      p1.addUltCharge(14);
+      caster.addStatus('haste', 3.2 * durMult);
+      caster.addUltCharge(Math.round((14 + mod.extraCount * 6) * skMult));
     } else if (arch === 'cetro') {
-      // Impulso Cinético: limpa debuffs + arrancada + pulso leve
-      p1.clearStatus('freeze');
-      p1.clearStatus('burn');
-      p1.clearStatus('poison');
-      p1.addStatus('haste', 2.0);
-      const ang = Math.atan2(p1.vy, p1.vx);
-      p1.vx = Math.cos(ang) * p1.targetSpeed * 1.45;
-      p1.vy = Math.sin(ang) * p1.targetSpeed * 1.45;
+      caster.clearStatus('freeze');
+      caster.clearStatus('burn');
+      caster.clearStatus('poison');
+      caster.addStatus('haste', 2.0 * durMult);
+      const ang = Math.atan2(caster.vy, caster.vx);
+      caster.vx = Math.cos(ang) * caster.targetSpeed * (1.45 + mod.extraCount * 0.12);
+      caster.vy = Math.sin(ang) * caster.targetSpeed * (1.45 + mod.extraCount * 0.12);
     } else {
-      // Relíquia — Sifão Vital: cura 12% HP + 16% Ult
-      const h = p1.heal(Math.round(p1.maxHp * 0.12));
-      if (h > 0) this.spawnFloat(p1.x, p1.y - 10, `+${h} HP`, '#56c473');
-      p1.addUltCharge(16);
+      const h = caster.heal(Math.round(caster.maxHp * 0.12 * skMult));
+      if (h > 0) this.spawnFloat(caster.x, caster.y - 10, `+${h} HP`, '#56c473');
+      caster.addUltCharge(Math.round((16 + mod.extraCount * 6) * skMult));
     }
   }
 
   private executeSynergySkill(
-    p1: CasterBall,
+    caster: CasterBall,
     style: string,
     c1: string,
     c2: string,
@@ -627,339 +825,409 @@ export class GameEngine {
     sx: number,
     sy: number,
     tx: number,
-    ty: number
+    ty: number,
+    mod: ComputedSkillModifiers
   ): void {
-    const el = p1.elementId;
-    const dmg = Math.max(10, Math.round(p1.scaledPrimaryDamage * 1.48));
+    const el = caster.elementId;
+    const side = caster.side;
+    const skMult = (caster.loadout.skillPowerMult ?? 1.0) * mod.powerMult;
+    const sz = mod.sizeMult;
+    const kbMult = mod.utilityMult;
+    const dmg = Math.max(10, Math.round(caster.scaledPrimaryDamage * 1.45 * skMult));
     this.audio.playUltimate();
-    this.screenShake = Math.max(this.screenShake, 0.14);
-    this.spawnMagicCircle(tx, ty, 42, c1, c2, 0.7);
-    this.spawnShockwave(tx, ty, 44, c1, c2);
-    this.spawnBurst(tx, ty, c1, c2, 22);
+    this.screenShake = Math.max(this.screenShake, 0.12);
+    this.spawnMagicCircle(tx, ty, Math.round(40 * sz), c1, c2, 0.65);
+    this.spawnImpact(tx, ty, 'burst', c1, c2, 0.26);
 
     if (style === 'geyser_ring') {
-      this.spawnHazard('water', 'p1', el, tx, ty, 34, 3.8);
-      this.applyAreaDamageAround(tx, ty, 64, Math.round(dmg * 0.72), el, 145);
-      for (let i = 0; i < 6; i++) {
-        const a = angle + (Math.PI * 2 * i) / 6;
+      this.spawnHazard('water', side, el, tx, ty, Math.round(30 * sz), 3.2 * kbMult);
+      this.applyAreaDamageAround(caster, tx, ty, Math.round(60 * sz), Math.round(dmg * 0.72), el, Math.round(140 * kbMult));
+      const cnt = 6 + mod.extraCount * 2;
+      for (let i = 0; i < cnt; i++) {
+        const a = angle + (Math.PI * 2 * i) / cnt;
         this.projectiles.push(
           new SpellProjectile({
-            owner: 'p1',
+            owner: side,
             element: el,
             style: i % 2 === 0 ? 'fireball' : 'water_wave',
             x: sx,
             y: sy,
             vx: Math.cos(a) * 205,
             vy: Math.sin(a) * 205,
-            radius: 7,
+            radius: Math.round(7 * sz),
+            visualScale: sz,
+            bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.44),
-            life: 1.7,
+            life: 1.8,
           })
         );
       }
     } else if (style === 'magma_meteor') {
-      this.spawnHazard('fire', 'p1', el, tx, ty, 38, 4.2);
-      p1.addShield(Math.round(16 + p1.maxHp * 0.06));
-      [-0.28, 0, 0.28].forEach((o) =>
+      this.spawnHazard('fire', side, el, tx, ty, Math.round(32 * sz), 3.2 * kbMult);
+      caster.addShield(Math.round((16 + caster.maxHp * 0.06) * skMult));
+      const cnt = 3 + mod.extraCount;
+      for (let i = 0; i < cnt; i++) {
+        const o = (i - (cnt - 1) * 0.5) * 0.24;
         this.projectiles.push(
           new SpellProjectile({
-            owner: 'p1',
+            owner: side,
             element: el,
             style: 'plasma_orb',
             x: sx,
             y: sy,
             vx: Math.cos(angle + o) * 215,
             vy: Math.sin(angle + o) * 215,
-            radius: 9,
+            radius: Math.round(9 * sz),
+            visualScale: sz,
+            bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.56),
             life: 2.1,
           })
-        )
-      );
+        );
+      }
     } else if (style === 'fire_tornado') {
-      this.spawnHazard('gravity', 'p1', el, tx, ty, 40, 3.6);
-      this.spawnHazard('fire', 'p1', el, tx, ty, 30, 3.6);
-      [-0.35, -0.12, 0.12, 0.35].forEach((o) =>
+      this.spawnHazard('gravity', side, el, tx, ty, Math.round(34 * sz), 3.0 * kbMult);
+      this.spawnHazard('fire', side, el, tx, ty, Math.round(28 * sz), 3.0 * kbMult);
+      const cnt = 4 + mod.extraCount;
+      for (let i = 0; i < cnt; i++) {
+        const o = (i - (cnt - 1) * 0.5) * 0.22;
         this.projectiles.push(
           new SpellProjectile({
-            owner: 'p1',
+            owner: side,
             element: el,
             style: 'wind_blade',
             x: sx,
             y: sy,
             vx: Math.cos(angle + o) * 265,
             vy: Math.sin(angle + o) * 265,
-            radius: 6,
+            radius: Math.round(6 * sz),
+            visualScale: sz,
             damage: Math.round(dmg * 0.45),
             life: 2.1,
-            bouncesLeft: 2,
+            bouncesLeft: 2 + mod.extraBounces,
           })
-        )
-      );
+        );
+      }
     } else if (style === 'plasma_beam') {
-      this.fireBeam(p1, angle, Math.round(dmg * 0.88), c1, '#ffffff', 7);
-      this.fireBeam(p1, angle + 0.14, Math.round(dmg * 0.45), c2, '#ffffff', 4);
-      this.fireBeam(p1, angle - 0.14, Math.round(dmg * 0.45), c2, '#ffffff', 4);
-      this.fireDirectionalLightning(p1, angle, Math.round(dmg * 0.5), false);
+      const cnt = 3 + mod.extraCount;
+      for (let i = 0; i < cnt; i++) {
+        const o = (i - (cnt - 1) * 0.5) * 0.14;
+        this.fireBeam(caster, angle + o, Math.round(dmg * (i === Math.floor(cnt / 2) ? 0.85 : 0.46)), i === Math.floor(cnt / 2) ? c1 : c2, '#ffffff', Math.round((i === Math.floor(cnt / 2) ? 7 : 4) * sz));
+      }
+      this.fireDirectionalLightning(caster, angle, Math.round(dmg * 0.5), mod.hasOvercharge);
     } else if (style === 'storm_deluge') {
-      this.projectiles.push(
-        new SpellProjectile({
-          owner: 'p1',
-          element: el,
-          style: 'water_wave',
-          x: sx,
-          y: sy,
-          vx: Math.cos(angle) * 225,
-          vy: Math.sin(angle) * 225,
-          radius: 12,
-          damage: Math.round(dmg * 0.65),
-          life: 2.2,
-          knockback: 140,
-        })
-      );
-      for (let i = 0; i < 3; i++) {
+      for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: side,
+            element: el,
+            style: 'water_wave',
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 225,
+            vy: Math.sin(a) * 225,
+            radius: Math.round(12 * sz),
+            visualScale: sz,
+            bouncesLeft: mod.extraBounces,
+            damage: Math.round(dmg * 0.65),
+            life: 2.2,
+            knockback: Math.round(140 * kbMult),
+          })
+        );
+      }
+      for (let i = 0; i < 3 + mod.extraCount; i++) {
         this.delayedActions.push({
-          timer: 0.14 + i * 0.16,
+          timer: 0.14 + i * 0.15,
           run: () => {
-            if (p1.alive) {
-              this.fireDirectionalLightning(p1, p1.aimAngle, Math.round(dmg * 0.5), false);
+            if (caster.alive) {
+              this.fireDirectionalLightning(caster, caster.aimAngle, Math.round(dmg * 0.5), mod.hasOvercharge);
             }
           },
         });
       }
     } else if (style === 'blizzard_spiral') {
-      [-0.4, -0.2, 0, 0.2, 0.4].forEach((o) =>
+      const cnt = 5 + mod.extraCount * 2;
+      for (let i = 0; i < cnt; i++) {
+        const o = (i - (cnt - 1) * 0.5) * 0.18;
         this.projectiles.push(
           new SpellProjectile({
-            owner: 'p1',
+            owner: side,
             element: 'agua',
             style: 'ice_shard',
             x: sx,
             y: sy,
             vx: Math.cos(angle + o) * 245,
             vy: Math.sin(angle + o) * 245,
-            radius: 6,
+            radius: Math.round(6 * sz),
+            visualScale: sz,
+            bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.42),
             life: 2.0,
           })
-        )
-      );
+        );
+      }
     } else if (style === 'crystal_prison') {
-      const sh = p1.addShield(Math.round(24 + p1.maxHp * 0.1));
-      if (sh > 0) this.spawnFloat(p1.x, p1.y - 12, `+${sh} ESC`, c1);
-      [-0.32, -0.16, 0, 0.16, 0.32].forEach((o) =>
+      const sh = caster.addShield(Math.round((24 + caster.maxHp * 0.1) * skMult));
+      if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, c1);
+      const cnt = 5 + mod.extraCount;
+      for (let i = 0; i < cnt; i++) {
+        const o = (i - (cnt - 1) * 0.5) * 0.16;
         this.projectiles.push(
           new SpellProjectile({
-            owner: 'p1',
+            owner: side,
             element: el,
             style: 'crystal_shard',
             x: sx,
             y: sy,
             vx: Math.cos(angle + o) * 240,
             vy: Math.sin(angle + o) * 240,
-            radius: 6,
+            radius: Math.round(6 * sz),
+            visualScale: sz,
+            bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.42),
             life: 2.0,
           })
-        )
-      );
+        );
+      }
     } else if (style === 'eclipse_judgment') {
-      this.spawnHazard('gravity', 'p1', 'sombra', tx, ty, 38, 3.6);
-      this.fireBeam(p1, angle - 0.08, Math.round(dmg * 0.65), c1, '#ffffff', 5);
-      this.fireBeam(p1, angle + 0.08, Math.round(dmg * 0.65), c2, '#ffffff', 5);
-      this.projectiles.push(
-        new SpellProjectile({
-          owner: 'p1',
-          element: 'sombra',
-          style: 'singularity',
-          x: sx,
-          y: sy,
-          vx: Math.cos(angle) * 145,
-          vy: Math.sin(angle) * 145,
-          radius: 11,
-          damage: Math.round(dmg * 0.7),
-          life: 2.8,
-        })
-      );
-    } else if (style === 'plague_vortex') {
-      this.spawnHazard('gravity', 'p1', el, tx, ty, 38, 3.6);
-      this.spawnHazard('acid', 'p1', 'veneno', tx, ty, 34, 4.0);
-      [-0.22, 0.22].forEach((o) =>
+      this.spawnHazard('gravity', side, 'sombra', tx, ty, Math.round(32 * sz), 3.0 * kbMult);
+      this.fireBeam(caster, angle - 0.08, Math.round(dmg * 0.65), c1, '#ffffff', Math.round(5 * sz));
+      this.fireBeam(caster, angle + 0.08, Math.round(dmg * 0.65), c2, '#ffffff', Math.round(5 * sz));
+      for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
         this.projectiles.push(
           new SpellProjectile({
-            owner: 'p1',
+            owner: side,
+            element: 'sombra',
+            style: 'singularity',
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 145,
+            vy: Math.sin(a) * 145,
+            radius: Math.round(11 * sz),
+            visualScale: sz,
+            bouncesLeft: mod.extraBounces,
+            damage: Math.round(dmg * 0.7),
+            life: 2.8,
+          })
+        );
+      }
+    } else if (style === 'plague_vortex') {
+      this.spawnHazard('gravity', side, el, tx, ty, Math.round(32 * sz), 3.0 * kbMult);
+      this.spawnHazard('acid', side, 'veneno', tx, ty, Math.round(30 * sz), 3.0 * kbMult);
+      const cnt = 2 + mod.extraCount;
+      for (let i = 0; i < cnt; i++) {
+        const o = (i - (cnt - 1) * 0.5) * 0.24;
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: side,
             element: 'veneno',
             style: 'acid_glob',
             x: sx,
             y: sy,
             vx: Math.cos(angle + o) * 200,
             vy: Math.sin(angle + o) * 200,
-            radius: 8,
+            radius: Math.round(8 * sz),
+            visualScale: sz,
+            bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.55),
             life: 2.2,
           })
-        )
-      );
+        );
+      }
     } else if (style === 'magnetic_collapse') {
-      this.spawnHazard('gravity', 'p1', el, tx, ty, 44, 3.2);
-      this.applyAreaDamageAround(tx, ty, 66, Math.round(dmg * 0.7), el, -120);
-      this.fireDirectionalLightning(p1, angle, Math.round(dmg * 0.65), false);
+      this.spawnHazard('gravity', side, el, tx, ty, Math.round(36 * sz), 2.8 * kbMult);
+      this.applyAreaDamageAround(caster, tx, ty, Math.round(64 * sz), Math.round(dmg * 0.7), el, Math.round(-110 * kbMult));
+      for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
+        this.fireDirectionalLightning(caster, a, Math.round(dmg * 0.65), mod.hasOvercharge);
+      }
     } else if (style === 'abyssal_pyre') {
-      this.spawnHazard('fire', 'p1', 'fogo', tx, ty, 34, 3.8);
-      this.spawnHazard('void', 'p1', 'sombra', tx, ty, 36, 3.8);
-      [-0.2, 0, 0.2].forEach((o) =>
+      this.spawnHazard('fire', side, 'fogo', tx, ty, Math.round(30 * sz), 3.0 * kbMult);
+      this.spawnHazard('void', side, 'sombra', tx, ty, Math.round(30 * sz), 3.0 * kbMult);
+      const cnt = 3 + mod.extraCount;
+      for (let i = 0; i < cnt; i++) {
+        const o = (i - (cnt - 1) * 0.5) * 0.2;
         this.projectiles.push(
           new SpellProjectile({
-            owner: 'p1',
+            owner: side,
             element: 'sombra',
             style: 'void_orb',
             x: sx,
             y: sy,
             vx: Math.cos(angle + o) * 185,
             vy: Math.sin(angle + o) * 185,
-            radius: 8,
+            radius: Math.round(8 * sz),
+            visualScale: sz,
+            bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.52),
             life: 2.5,
           })
-        )
-      );
+        );
+      }
     } else {
-      // phoenix_nova
-      const h = p1.heal(Math.round(p1.maxHp * 0.12));
-      if (h > 0) this.spawnFloat(p1.x, p1.y - 12, `+${h} HP`, '#56c473');
-      [-0.28, 0, 0.28].forEach((o) => this.fireBeam(p1, angle + o, Math.round(dmg * 0.58), c1, '#ffffff', 5));
+      const h = caster.heal(Math.round(caster.maxHp * 0.12 * skMult));
+      if (h > 0) this.spawnFloat(caster.x, caster.y - 12, `+${h} HP`, '#56c473');
+      const cnt = 3 + mod.extraCount;
+      for (let i = 0; i < cnt; i++) {
+        const o = (i - (cnt - 1) * 0.5) * 0.24;
+        this.fireBeam(caster, angle + o, Math.round(dmg * 0.58), c1, '#ffffff', Math.round(5 * sz));
+      }
     }
   }
 
   private executeSkill3Signature(
-    p1: CasterBall,
+    caster: CasterBall,
     angle: number,
     sx: number,
     sy: number,
     tx: number,
-    ty: number
+    ty: number,
+    mod: ComputedSkillModifiers
   ): void {
-    const el = p1.elementId;
-    // Balanceado: ~1.35x dividido em controle/área (100% direcional!)
-    const dmg = Math.max(8, Math.round(p1.scaledPrimaryDamage * 1.35));
+    const el = caster.elementId;
+    const side = caster.side;
+    const skMult = (caster.loadout.skillPowerMult ?? 1.0) * mod.powerMult;
+    const sz = mod.sizeMult;
+    const kbMult = mod.utilityMult;
+    const dmg = Math.max(8, Math.round(caster.scaledPrimaryDamage * 1.38 * skMult));
     this.audio.playCast(el);
-    this.screenShake = Math.max(this.screenShake, 0.1);
+    this.screenShake = Math.max(this.screenShake, 0.09);
 
     if (el === 'fogo') {
-      // Chama Purgatória: arco de chamas + 1 esfera solar lenta de alto impacto em linha reta
-      this.spawnSlashArc(p1.x, p1.y, 50, angle - 1.2, angle + 1.2, '#feae34', '#ffffff', 8, 0.3);
-      this.projectiles.push(
-        new SpellProjectile({
-          owner: 'p1',
-          element: 'fogo',
-          style: 'plasma_orb',
-          x: sx,
-          y: sy,
-          vx: Math.cos(angle) * 155,
-          vy: Math.sin(angle) * 155,
-          radius: 9,
-          damage: dmg,
-          life: 2.4,
-        })
-      );
+      this.spawnSlashArc(caster.x, caster.y, Math.round(48 * sz), angle - 1.2, angle + 1.2, '#feae34', '#ffffff', Math.round(6 * sz), 0.28);
+      for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: side,
+            element: 'fogo',
+            style: 'plasma_orb',
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 155,
+            vy: Math.sin(a) * 155,
+            radius: Math.round(9 * sz),
+            visualScale: sz,
+            bouncesLeft: mod.extraBounces,
+            damage: dmg,
+            life: 2.4,
+          })
+        );
+      }
     } else if (el === 'agua') {
-      // Prisão Glacial: 3 lanças de gelo cadenciadas à frente na direção do giro!
-      for (let i = 0; i < 3; i++) {
+      const cnt = 3 + mod.extraCount;
+      for (let i = 0; i < cnt; i++) {
         this.delayedActions.push({
-          timer: i * 0.22,
+          timer: i * 0.2,
           run: () => {
-            if (!p1.alive) return;
-            const pt = this.projectPointInDirection(p1.x, p1.y, p1.aimAngle, 58 + i * 24);
-            this.spawnSkyStrike(pt.x, pt.y, '#0095e9', '#73eff7', 'ice', 28);
-            this.applyAreaDamageAround(pt.x, pt.y, 38, Math.round(dmg * 0.52), 'agua', 30);
-            for (const m of this.mobs) {
-              if (m.hp > 0 && Math.hypot(m.x - pt.x, m.y - pt.y) <= 38 + m.radius) {
-                this.addMobStatus(m, 'freeze', 1.2);
+            if (!caster.alive) return;
+            const pt = this.projectPointInDirection(caster.x, caster.y, caster.aimAngle, 58 + i * 20);
+            this.spawnSkyStrike(pt.x, pt.y, '#0095e9', '#73eff7', 'ice', Math.round(28 * sz));
+            this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(38 * sz), Math.round(dmg * 0.52), 'agua', Math.round(30 * kbMult));
+            if (side === 'p1') {
+              for (const m of this.mobs) {
+                if (m.hp > 0 && Math.hypot(m.x - pt.x, m.y - pt.y) <= Math.round(38 * sz) + m.radius) {
+                  this.addMobStatus(m, 'freeze', 1.2 * kbMult);
+                }
               }
             }
           },
         });
       }
     } else if (el === 'terra') {
-      // Égide de Cristal: 2 cristais orbitais protetores + escudo reforçado
-      p1.addShield(Math.round(28 + p1.maxHp * 0.08));
-      for (let i = 0; i < 2; i++) {
+      caster.addShield(Math.round((28 + caster.maxHp * 0.08) * skMult));
+      const cnt = 2 + mod.extraCount;
+      const orbLife = Number((5.0 * kbMult).toFixed(2));
+      for (let i = 0; i < cnt; i++) {
         this.orbitBlades.push({
-          owner: 'p1',
-          angle: i * Math.PI,
-          radius: 30,
+          owner: side,
+          angle: (Math.PI * 2 * i) / cnt,
+          radius: Math.round(30 * (0.9 + sz * 0.12)),
           speed: 5.2,
           damage: Math.max(6, Math.round(dmg * 0.44)),
           element: 'terra',
           color: '#2ce8f5',
           secondaryColor: '#e4a672',
-          life: 5.0,
-          maxLife: 5.0,
+          life: orbLife,
+          maxLife: orbLife,
           hitCooldown: 0,
           style: 'rune',
         });
       }
     } else if (el === 'vento') {
-      // Olho do Furacão: vórtice elegante à frente + corte aéreo
-      this.spawnHazard('gravity', 'p1', 'vento', tx, ty, 30, 2.8);
-      this.spawnSlashArc(tx, ty, 38, 0, Math.PI, '#7cf0a8', '#ffffff', 6, 0.28);
-      this.applyAreaDamageAround(tx, ty, 46, Math.round(dmg * 0.8), 'vento', -65);
+      this.spawnHazard('gravity', side, 'vento', tx, ty, Math.round(30 * sz), 2.8 * kbMult);
+      this.spawnSlashArc(tx, ty, Math.round(38 * sz), 0, Math.PI, '#7cf0a8', '#ffffff', Math.round(5 * sz), 0.26);
+      this.applyAreaDamageAround(caster, tx, ty, Math.round(46 * sz), Math.round(dmg * 0.8), 'vento', Math.round(-65 * kbMult));
     } else if (el === 'raio') {
-      // Julgamento Voltaico: 3 relâmpagos direcionais cadenciados conforme gira!
-      for (let i = 0; i < 3; i++) {
+      const cnt = 3 + mod.extraCount;
+      for (let i = 0; i < cnt; i++) {
         this.delayedActions.push({
-          timer: i * 0.24,
+          timer: i * 0.22,
           run: () => {
-            if (!p1.alive) return;
-            this.fireDirectionalLightning(p1, p1.aimAngle, Math.round(dmg * 0.56), true);
+            if (!caster.alive) return;
+            this.fireDirectionalLightning(caster, caster.aimAngle, Math.round(dmg * 0.56), true);
           },
         });
       }
     } else if (el === 'luz') {
-      // Pilar Celestial descendo à frente + cura 10% HP!
-      const h = p1.heal(Math.round(p1.maxHp * 0.1));
-      if (h > 0) this.spawnFloat(p1.x, p1.y - 10, `+${h} HP`, '#56c473');
-      this.spawnSkyStrike(tx, ty, '#ffcd75', '#ffffff', 'pillar', 34);
-      this.applyAreaDamageAround(tx, ty, 48, dmg, 'luz', 50);
+      const h = caster.heal(Math.round(caster.maxHp * 0.1 * skMult));
+      if (h > 0) this.spawnFloat(caster.x, caster.y - 10, `+${h} HP`, '#56c473');
+      const cnt = 1 + mod.extraCount;
+      for (let i = 0; i < cnt; i++) {
+        this.delayedActions.push({
+          timer: i * 0.16,
+          run: () => {
+            if (!caster.alive) return;
+            const pt = i === 0 ? { x: tx, y: ty } : this.projectPointInDirection(caster.x, caster.y, caster.aimAngle, 74);
+            this.spawnSkyStrike(pt.x, pt.y, '#ffcd75', '#ffffff', 'pillar', Math.round(34 * sz));
+            this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(48 * sz), dmg, 'luz', Math.round(50 * kbMult));
+          },
+        });
+      }
     } else if (el === 'sombra') {
-      // Eclipse Silencioso: singularidade reta de alto impacto (sem teleguiado!)
-      this.projectiles.push(
-        new SpellProjectile({
-          owner: 'p1',
-          element: 'sombra',
-          style: 'singularity',
-          x: sx,
-          y: sy,
-          vx: Math.cos(angle) * 125,
-          vy: Math.sin(angle) * 125,
-          radius: 10,
-          damage: dmg,
-          life: 2.8,
-        })
-      );
-    } else {
-      // Poço de Esporos à frente + 2 orbes retos
-      this.spawnHazard('acid', 'p1', 'veneno', tx, ty, 26, 2.8);
-      [-0.18, 0.18].forEach((o) =>
+      for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
         this.projectiles.push(
           new SpellProjectile({
-            owner: 'p1',
+            owner: side,
+            element: 'sombra',
+            style: 'singularity',
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 125,
+            vy: Math.sin(a) * 125,
+            radius: Math.round(10 * sz),
+            visualScale: sz,
+            bouncesLeft: mod.extraBounces,
+            damage: dmg,
+            life: 2.8,
+          })
+        );
+      }
+    } else {
+      this.spawnHazard('acid', side, 'veneno', tx, ty, Math.round(26 * sz), 2.8 * kbMult);
+      const cnt = 2 + mod.extraCount;
+      for (let i = 0; i < cnt; i++) {
+        const o = (i - (cnt - 1) * 0.5) * 0.24;
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: side,
             element: 'veneno',
             style: 'spore_pod',
             x: sx,
             y: sy,
             vx: Math.cos(angle + o) * 145,
             vy: Math.sin(angle + o) * 145,
-            radius: 7,
+            radius: Math.round(7 * sz),
+            visualScale: sz,
+            bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.6),
             life: 2.3,
           })
-        )
-      );
+        );
+      }
     }
   }
 
   private applyAreaDamageAround(
+    caster: CasterBall,
     cx: number,
     cy: number,
     range: number,
@@ -967,37 +1235,42 @@ export class GameEngine {
     el: ElementId,
     kb: number
   ): void {
-    if (this.mode === 'coliseum' && this.p2?.alive) {
-      if (Math.hypot(this.p2.x - cx, this.p2.y - cy) <= range + this.p2.radius) {
-        this.damageCaster(this.p1, this.p2, el, dmg, kb, false);
+    if (this.mode === 'coliseum' && this.p2) {
+      const opp = caster.side === 'p1' ? this.p2 : this.p1;
+      if (opp.alive && Math.hypot(opp.x - cx, opp.y - cy) <= range + opp.radius) {
+        this.damageCaster(caster, opp, el, dmg, kb, false);
       }
-    } else {
-      for (const m of [...this.mobs]) {
-        if (m.hp > 0 && Math.hypot(m.x - cx, m.y - cy) <= range + m.radius) {
-          this.damageMob(m, dmg, el, false, this.p1);
-        }
+      return;
+    }
+    if (caster.side !== 'p1') return;
+    for (const m of [...this.mobs]) {
+      if (m.hp > 0 && Math.hypot(m.x - cx, m.y - cy) <= range + m.radius) {
+        this.damageMob(m, dmg, el, false, caster);
       }
     }
   }
 
-  private pushEnemiesAway(cx: number, cy: number, range: number, force: number): void {
-    if (this.mode === 'coliseum' && this.p2?.alive) {
-      const dx = this.p2.x - cx;
-      const dy = this.p2.y - cy;
+  private pushEnemiesAway(caster: CasterBall, cx: number, cy: number, range: number, force: number): void {
+    if (this.mode === 'coliseum' && this.p2) {
+      const opp = caster.side === 'p1' ? this.p2 : this.p1;
+      if (!opp.alive) return;
+      const dx = opp.x - cx;
+      const dy = opp.y - cy;
       const d = Math.max(1, Math.hypot(dx, dy));
       if (d <= range) {
-        this.p2.vx += (dx / d) * force;
-        this.p2.vy += (dy / d) * force;
+        opp.vx += (dx / d) * force;
+        opp.vy += (dy / d) * force;
       }
-    } else {
-      for (const m of this.mobs) {
-        const dx = m.x - cx;
-        const dy = m.y - cy;
-        const d = Math.max(1, Math.hypot(dx, dy));
-        if (d <= range) {
-          m.vx += (dx / d) * force;
-          m.vy += (dy / d) * force;
-        }
+      return;
+    }
+    if (caster.side !== 'p1') return;
+    for (const m of this.mobs) {
+      const dx = m.x - cx;
+      const dy = m.y - cy;
+      const d = Math.max(1, Math.hypot(dx, dy));
+      if (d <= range) {
+        m.vx += (dx / d) * force;
+        m.vy += (dy / d) * force;
       }
     }
   }
@@ -1022,7 +1295,12 @@ export class GameEngine {
     });
 
     this.spawnFarmWave();
-    this.showBanner(`ANDAR ${this.store.data.floor} · FARM PVE`, '#dfbe82', 1.1);
+    const map = this.store.getActiveMap();
+    this.showBanner(`${map.shortName.toUpperCase()} · ANDAR ${this.store.data.floor}`, map.theme.accentHex, 1.1);
+  }
+
+  public travelToActiveMap(): void {
+    this.startInfiniteFarm();
   }
 
   public startGemMine(): void {
@@ -1072,6 +1350,8 @@ export class GameEngine {
       y: 58,
     });
     this.skillCooldowns = [0, 0, 0];
+    this.p2SkillCooldowns = [2.4, 4.8, 7.6];
+    this.p2AutoCastGap = 1.5;
 
     const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][t.difficulty - 1] ?? `${t.difficulty}`;
     this.showBanner(
@@ -1105,52 +1385,55 @@ export class GameEngine {
   // === GERAÇÃO DE MOBS PVE COM RAÇAS DE RPG MMO ===
 
   private spawnFarmWave(): void {
+    const activeMap = this.store.getActiveMap();
     const floor = this.store.data.floor;
-    const hpScale = Math.pow(1.25, floor - 1);
-    const dmgScale = Math.pow(1.16, floor - 1);
+    const mapTier = getDungeonMapTier(activeMap.id);
+    // Curva de dificuldade exigente: Andar 3+ já pressiona e Andar 5 pune severamente Nv.1 sem upgrades!
+    const hpScale = Math.pow(1.4, floor - 1) * (1 + mapTier * 0.1);
+    const dmgScale = Math.pow(1.32, floor - 1) * (1 + mapTier * 0.12);
+    const castRateScale = 1 + Math.min(0.75, (floor - 1) * 0.08 + mapTier * 0.04);
+    const spinFloorScale = 1 + Math.min(0.65, (floor - 1) * 0.07 + mapTier * 0.04);
     const elements = ELEMENT_LIST.map((e) => e.id);
-    const floorElement = elements[(floor - 1) % elements.length];
+    const floorElement = activeMap.dominantElement;
+    const secElement = activeMap.secondaryElement;
 
     const raceStats: Record<
       Exclude<MobKind, 'geode' | 'boss'>,
       { label: string; hp: number; radius: number; shield: number; ranged: boolean; castInt: number; goldMult: number; weaponKind: MobWeaponKind }
     > = {
-      slime: { label: 'Slime Elemental', hp: 50, radius: 10, shield: 0, ranged: false, castInt: 3.4, goldMult: 0.95, weaponKind: 'spike' },
-      goblin: { label: 'Goblin Saqueador', hp: 46, radius: 9, shield: 0, ranged: false, castInt: 99, goldMult: 1.05, weaponKind: 'dagger' },
-      skeleton: { label: 'Esqueleto Arqueiro', hp: 44, radius: 9, shield: 0, ranged: true, castInt: 2.2, goldMult: 1.1, weaponKind: 'bow' },
-      wolf: { label: 'Lobo Sombrio', hp: 48, radius: 10, shield: 0, ranged: false, castInt: 99, goldMult: 1.1, weaponKind: 'claws' },
-      orc: { label: 'Orc Berserker', hp: 78, radius: 12, shield: 10, ranged: false, castInt: 99, goldMult: 1.3, weaponKind: 'axe' },
-      cultist: { label: 'Cultista Arcano', hp: 52, radius: 10, shield: 12, ranged: true, castInt: 2.35, goldMult: 1.25, weaponKind: 'staff' },
-      golem: { label: 'Golem Rúnico', hp: 86, radius: 13, shield: 28, ranged: false, castInt: 3.2, goldMult: 1.45, weaponKind: 'hammer' },
-      demon: { label: 'Demônio Abissal', hp: 74, radius: 12, shield: 16, ranged: true, castInt: 2.1, goldMult: 1.5, weaponKind: 'trident' },
+      slime: { label: 'Slime Elemental', hp: 62, radius: 10, shield: 0, ranged: false, castInt: 3.1, goldMult: 0.95, weaponKind: 'spike' },
+      goblin: { label: 'Goblin Saqueador', hp: 58, radius: 9, shield: 0, ranged: false, castInt: 99, goldMult: 1.05, weaponKind: 'dagger' },
+      skeleton: { label: 'Esqueleto Arqueiro', hp: 56, radius: 9, shield: 0, ranged: true, castInt: 1.95, goldMult: 1.1, weaponKind: 'bow' },
+      wolf: { label: 'Lobo Sombrio', hp: 60, radius: 10, shield: 0, ranged: false, castInt: 99, goldMult: 1.1, weaponKind: 'claws' },
+      orc: { label: 'Orc Berserker', hp: 96, radius: 12, shield: 16, ranged: false, castInt: 99, goldMult: 1.3, weaponKind: 'axe' },
+      cultist: { label: 'Cultista Arcano', hp: 66, radius: 10, shield: 18, ranged: true, castInt: 2.05, goldMult: 1.25, weaponKind: 'staff' },
+      golem: { label: 'Golem Rúnico', hp: 108, radius: 13, shield: 36, ranged: false, castInt: 2.9, goldMult: 1.45, weaponKind: 'hammer' },
+      demon: { label: 'Demônio Abissal', hp: 92, radius: 12, shield: 24, ranged: true, castInt: 1.85, goldMult: 1.5, weaponKind: 'trident' },
     };
 
-    // Raças rotacionam conforme o Andar (progressão temática de RPG MMO!)
-    const floorPools: Exclude<MobKind, 'geode' | 'boss'>[][] = [
-      ['goblin', 'slime', 'wolf', 'skeleton'], // Andar 1, 5... (Floresta & Ruínas)
-      ['skeleton', 'cultist', 'golem', 'wolf'], // Andar 2, 6... (Cripta Maldita)
-      ['orc', 'goblin', 'demon', 'cultist'], // Andar 3, 7... (Fortaleza Orc & Abismo)
-      ['demon', 'golem', 'orc', 'cultist', 'skeleton'], // Andar 4, 8... (Cidadela Dracônica)
-    ];
-    const pool = floorPools[(floor - 1) % floorPools.length];
+    // Pool de raças e elemento definidos pelo MAPA / MASMORRA ativa!
+    const pool = activeMap.mobPool;
 
     if (this.waveInFloor < 4) {
-      // Progressivo: começa com 2-3 mobs limpos no Andar 1 e cresce gradualmente
-      const count = Math.min(5, 2 + Math.floor((floor - 1 + this.waveInFloor) / 2));
+      // Progressivo: 3 mobs no início subindo até 6 em andares mais fundos
+      const count = Math.min(6, 3 + Math.floor((floor - 1 + this.waveInFloor) / 2));
       for (let i = 0; i < count; i++) {
         const kind = pool[(i + this.waveInFloor - 1) % pool.length];
         const st = raceStats[kind];
-        const el = i % 3 === 0 ? elements[Math.floor(Math.random() * elements.length)] : floorElement;
+        const el = i % 3 === 0 ? secElement : i % 4 === 2 ? elements[Math.floor(Math.random() * elements.length)] : floorElement;
         const angle = (Math.PI * 2 * i) / count;
         const spawnX = ARENA_W * 0.5 + Math.cos(angle) * 66;
         const spawnY = 74 + Math.sin(angle) * 32 + (Math.random() - 0.5) * 14;
 
         const launchAng = Math.random() * Math.PI * 2;
         const baseCruise =
-          kind === 'wolf' ? 66 : kind === 'goblin' ? 58 : kind === 'golem' ? 40 : 50;
-        const mobSpin = st.ranged ? Math.min(2.9, 5.2 / Math.max(1.5, st.castInt)) : kind === 'goblin' || kind === 'wolf' ? 2.5 : 1.9;
+          kind === 'wolf' ? 72 : kind === 'goblin' ? 64 : kind === 'golem' ? 44 : 54;
+        const baseSpin = st.ranged ? Math.min(3.1, 5.4 / Math.max(1.4, st.castInt)) : kind === 'goblin' || kind === 'wolf' ? 2.75 : 2.15;
+        const mobSpin = Number((baseSpin * spinFloorScale).toFixed(2));
         // Armas dos mobs crescem conforme a dificuldade (Andar)!
-        const mobWeaponScale = Number((1.0 + Math.min(0.68, (floor - 1) * 0.068)).toFixed(2));
+        const mobWeaponScale = Number((1.05 + Math.min(0.75, (floor - 1) * 0.075)).toFixed(2));
+        const baseMelee = kind === 'orc' || kind === 'golem' || kind === 'demon' ? 17 : 13;
+        const baseSpell = kind === 'demon' || kind === 'cultist' ? 16 : 14;
 
         this.mobs.push({
           id: `mob_${nextMobId++}`,
@@ -1169,10 +1452,10 @@ export class GameEngine {
           maxHp: Math.round(st.hp * hpScale),
           shield: st.shield > 0 ? Math.round(st.shield * hpScale) : 0,
           maxShield: st.shield > 0 ? Math.round(st.shield * hpScale) : 0,
-          contactDamage: Math.max(6, Math.round((kind === 'orc' ? 10 : 8) * dmgScale)),
-          spellDamage: st.ranged ? Math.max(7, Math.round(9 * dmgScale)) : 0,
-          castTimer: Math.random() * 1.4,
-          castInterval: st.castInt,
+          contactDamage: Math.max(11, Math.round(baseMelee * dmgScale)),
+          spellDamage: st.ranged ? Math.max(12, Math.round(baseSpell * dmgScale)) : 0,
+          castTimer: Math.random() * 1.1,
+          castInterval: st.ranged ? Math.max(0.95, st.castInt / castRateScale) : st.castInt,
           aimAngle: Math.random() * Math.PI * 2,
           spinSpeed: mobSpin,
           spinDir: Math.random() < 0.5 ? 1 : -1,
@@ -1185,51 +1468,54 @@ export class GameEngine {
         });
       }
     } else {
-      const bossDefs: { arch: BossArchetype; name: string; race: string; weaponKind: MobWeaponKind }[] = [
-        { arch: 'orc_king', name: `Rei Orc A${floor}`, race: 'Chefe Orc', weaponKind: 'axe' },
-        { arch: 'lich', name: `Lich Supremo A${floor}`, race: 'Chefe Morto-Vivo', weaponKind: 'scythe' },
-        { arch: 'demon_lord', name: `Senhor Demônio A${floor}`, race: 'Chefe Abissal', weaponKind: 'greatsword' },
-        { arch: 'dragon', name: `Dragão Ancião A${floor}`, race: 'Chefe Dragão', weaponKind: 'trident' },
-      ];
-      const bDef = bossDefs[(floor - 1) % bossDefs.length];
-      const bossHp = Math.round(230 * hpScale);
+      const bossWeaponMap: Record<BossArchetype, MobWeaponKind> = {
+        orc_king: 'axe',
+        lich: 'scythe',
+        demon_lord: 'greatsword',
+        dragon: 'trident',
+      };
+      const bArch = activeMap.bossArchetype;
+      const bName = `${activeMap.bossName} A${floor}`;
+      const bRace = activeMap.bossRace;
+      const bWeapon = bossWeaponMap[bArch];
+      const bossHp = Math.round(295 * hpScale);
       const bossAng = Math.random() * Math.PI * 2;
-      const bossWeaponScale = Number((1.2 + Math.min(0.58, (floor - 1) * 0.058)).toFixed(2));
+      const bossWeaponScale = Number((1.24 + Math.min(0.65, (floor - 1) * 0.065)).toFixed(2));
       this.mobs.push({
         id: `boss_${nextMobId++}`,
         kind: 'boss',
-        raceLabel: bDef.race,
-        bossArchetype: bDef.arch,
-        weaponKind: bDef.weaponKind,
+        raceLabel: bRace,
+        bossArchetype: bArch,
+        weaponKind: bWeapon,
         weaponScale: bossWeaponScale,
         element: floorElement,
-        name: bDef.name,
+        name: bName,
         x: ARENA_W * 0.5,
         y: 66,
-        vx: Math.cos(bossAng) * 56,
-        vy: Math.sin(bossAng) * 56,
+        vx: Math.cos(bossAng) * 62,
+        vy: Math.sin(bossAng) * 62,
         radius: 17,
         hp: bossHp,
         maxHp: bossHp,
-        shield: Math.round(52 * hpScale),
-        maxShield: Math.round(52 * hpScale),
-        contactDamage: Math.round(13 * dmgScale),
-        spellDamage: Math.round(15 * dmgScale),
-        castTimer: 0.5,
-        castInterval: 1.65,
+        shield: Math.round(75 * hpScale),
+        maxShield: Math.round(75 * hpScale),
+        contactDamage: Math.round(22 * dmgScale),
+        spellDamage: Math.round(21 * dmgScale),
+        castTimer: 0.4,
+        castInterval: Math.max(0.95, 1.52 / castRateScale),
         aimAngle: Math.random() * Math.PI * 2,
-        spinSpeed: 2.35,
+        spinSpeed: Number((2.6 * spinFloorScale).toFixed(2)),
         spinDir: Math.random() < 0.5 ? 1 : -1,
         castFlash: 0,
         hitFlash: 0,
         scaleX: 1,
         scaleY: 1,
         statuses: [],
-        goldBase: Math.round(36 + floor * 16),
+        goldBase: Math.round(38 + floor * 18),
       });
       this.audio.setIntenseMode(true);
       this.spawnMagicCircle(ARENA_W * 0.5, 66, 48, '#e43b44', '#dfbe82', 0.9);
-      this.showBanner(`${bDef.name.toUpperCase()}`, '#dfbe82', 1.4);
+      this.showBanner(`${bName.toUpperCase()}`, '#dfbe82', 1.4);
     }
   }
 
@@ -1315,6 +1601,26 @@ export class GameEngine {
       }
     }
 
+    // Coliseu equilibrado: oponente P2 também possui e dispara as MESMAS 3 skills e sinergias!
+    if (this.mode === 'coliseum' && this.p2?.alive && !this.coliseumWinner) {
+      for (let i = 0; i < 3; i++) {
+        if (this.p2SkillCooldowns[i] > 0) {
+          this.p2SkillCooldowns[i] = Math.max(0, this.p2SkillCooldowns[i] - dt);
+        }
+      }
+      if (this.p2AutoCastGap > 0) this.p2AutoCastGap = Math.max(0, this.p2AutoCastGap - dt);
+      if (this.p2AutoCastGap <= 0) {
+        for (let i = 0; i < 3; i++) {
+          if (this.p2SkillCooldowns[i] <= 0) {
+            if (this.triggerActiveSkillFor(this.p2, i as 0 | 1 | 2)) {
+              this.p2AutoCastGap = 2.15;
+              break;
+            }
+          }
+        }
+      }
+    }
+
     for (let i = this.delayedActions.length - 1; i >= 0; i--) {
       this.delayedActions[i].timer -= dt;
       if (this.delayedActions[i].timer <= 0) {
@@ -1380,11 +1686,15 @@ export class GameEngine {
         } else {
           const res = this.store.advanceInfiniteFloor();
           this.audio.setIntenseMode(false);
-          this.p1.heal(Math.round(this.p1.maxHp * 0.45));
-          this.p1.addShield(18);
+          this.p1.heal(Math.round(this.p1.maxHp * 0.22));
           this.waveInFloor = 1;
           this.spawnFarmWave();
-          this.showBanner(`ANDAR ${res.newFloor} ALCANÇADO`, '#dfbe82', 1.3);
+          if (res.unlockedMap) {
+            this.showBanner(`NOVA FASE: ${res.unlockedMap.shortName.toUpperCase()} · A${res.newFloor}`, '#ffe07d', 1.7);
+            this.callbacks.onLootNotify?.(`Avançou para ${res.unlockedMap.name} (Andar ${res.newFloor})!`);
+          } else {
+            this.showBanner(`FASE ${res.newFloor} · AVANÇANDO`, '#dfbe82', 1.3);
+          }
         }
       }
     }
@@ -1535,15 +1845,30 @@ export class GameEngine {
           m.castTimer = 0;
           m.castFlash = 0.22;
           const a = m.aimAngle;
-          const count = m.kind === 'boss' ? 3 : m.kind === 'demon' ? 2 : 1;
+          const fl = this.store.data.floor;
+          const count =
+            m.kind === 'boss'
+              ? fl >= 7
+                ? 5
+                : fl >= 4
+                ? 4
+                : 3
+              : m.kind === 'demon'
+              ? fl >= 6
+                ? 3
+                : 2
+              : fl >= 4
+              ? 2
+              : 1;
           const projStyle =
             m.kind === 'skeleton'
               ? 'crystal_shard'
               : m.kind === 'demon' || m.kind === 'boss'
               ? 'fireball'
               : 'void_orb';
+          const pSpeed = m.kind === 'skeleton' ? 192 : m.kind === 'boss' ? 176 : 154;
           for (let k = 0; k < count; k++) {
-            const spread = count === 3 ? (k - 1) * 0.24 : count === 2 ? (k === 0 ? -0.16 : 0.16) : 0;
+            const spread = count === 1 ? 0 : (k - (count - 1) * 0.5) * (count >= 4 ? 0.22 : 0.24);
             const ang = a + spread;
             this.projectiles.push(
               new SpellProjectile({
@@ -1552,8 +1877,8 @@ export class GameEngine {
                 style: projStyle,
                 x: m.x + Math.cos(ang) * (m.radius + 4),
                 y: m.y + Math.sin(ang) * (m.radius + 4),
-                vx: Math.cos(ang) * (m.kind === 'skeleton' ? 168 : m.kind === 'boss' ? 156 : 132),
-                vy: Math.sin(ang) * (m.kind === 'skeleton' ? 168 : m.kind === 'boss' ? 156 : 132),
+                vx: Math.cos(ang) * pSpeed,
+                vy: Math.sin(ang) * pSpeed,
                 radius: m.kind === 'boss' ? 6 : 5,
                 damage: m.spellDamage,
                 life: 2.3,
@@ -1598,10 +1923,16 @@ export class GameEngine {
   }
 
   private handleFarmPlayerDeath(): void {
-    this.respawnTimer = 1.25;
-    this.screenShake = 0.22;
+    this.respawnTimer = 1.35;
+    this.screenShake = 0.26;
     this.spawnShockwave(this.p1.x, this.p1.y, 44, '#e43b44', '#ffffff');
-    this.showBanner('RECONJURANDO NO ANDAR', '#dfbe82', 1.2);
+    const back = this.store.stepBackFloorOnDefeat();
+    if (back.steppedBack) {
+      this.showBanner(`DERROTADO · RECUANDO P/ A${back.newFloor}`, '#e45c5c', 1.5);
+      this.callbacks.onLootNotify?.(`Masmorra forte demais! Recuando p/ Andar ${back.newFloor} para evoluir.`);
+    } else {
+      this.showBanner('RECONJURANDO NO ANDAR 1', '#dfbe82', 1.2);
+    }
   }
 
   // === TORNEIO DO COLISEU ===
@@ -1630,32 +1961,6 @@ export class GameEngine {
           ball.castProgress = 0;
           this.castDirectionalBasicAttack(ball);
           if (this.coliseumWinner) return;
-        }
-      } else if (ball.side === 'p2' && cls === 'atirador') {
-        // Oponente Atirador no Coliseu dispara sua skill direcional de flechas periodicamente
-        ball.castProgress += dt / 3.4;
-        if (ball.castProgress >= 1.0) {
-          ball.castProgress = 0;
-          const a = ball.aimAngle;
-          const sx = ball.x + Math.cos(a) * (ball.radius + 6);
-          const sy = ball.y + Math.sin(a) * (ball.radius + 6);
-          this.audio.playCast(ball.elementId);
-          [-0.2, 0, 0.2].forEach((off) =>
-            this.projectiles.push(
-              new SpellProjectile({
-                owner: 'p2',
-                element: ball.elementId,
-                style: 'crystal_shard',
-                x: sx,
-                y: sy,
-                vx: Math.cos(a + off) * 235,
-                vy: Math.sin(a + off) * 235,
-                radius: 5,
-                damage: Math.max(6, Math.round(ball.scaledPrimaryDamage * 0.58)),
-                life: 2.0,
-              })
-            )
-          );
         }
       } else {
         ball.castProgress = 0;
@@ -1913,6 +2218,17 @@ export class GameEngine {
    * 3) Arma do Herói x Corpo do Mob = Dano + inverte giro do herói + recuo sólido
    * 4) Arma do Mob x Corpo do Herói = Dano + inverte giro do mob + recuo sólido
    */
+  private onParryGuardBonus(ball: CasterBall): void {
+    const lvl = ball.loadout.parryGuardLevel ?? 0;
+    if (lvl <= 0 || !ball.alive) return;
+    ball.addShield(lvl * 8);
+    const cds = ball.side === 'p1' ? this.skillCooldowns : this.p2SkillCooldowns;
+    const shave = lvl * 0.45;
+    for (let i = 0; i < 3; i++) {
+      if (cds[i] > 0) cds[i] = Math.max(0, cds[i] - shave);
+    }
+  }
+
   private resolveFarmWeaponPhysics(): void {
     const p1 = this.p1;
     if (!p1.alive) return;
@@ -1923,7 +2239,7 @@ export class GameEngine {
     const el = p1.elementId;
     const wCol = p1.loadout.weaponColor ?? '#ffe07d';
     const oCol = p1.loadout.offhandColor ?? '#73eff7';
-    const heroHitCd = Math.max(0.22, 0.48 / Math.max(0.6, p1.loadout.castSpeedMult));
+    const heroHitCd = Math.max(0.26, 0.52 / Math.max(0.6, p1.loadout.castSpeedMult));
 
     // === 1. CHOQUE ARMA x ARMA (ZERO DANO, APENAS INVERTE O GIRO DE AMBOS!) ===
     for (const m of this.mobs) {
@@ -1969,6 +2285,7 @@ export class GameEngine {
           this.audio.playSpellClash();
           this.hitStopTimer = Math.max(this.hitStopTimer, 0.022);
           this.spawnImpact(res.midX, res.midY, 'clash', '#ffe07d', '#ffffff', 0.22);
+          this.onParryGuardBonus(p1);
           break;
         }
       }
@@ -2022,7 +2339,7 @@ export class GameEngine {
 
       const d = this.distPointToSegment(p1.x, p1.y, mBlade.x1, mBlade.y1, mBlade.x2, mBlade.y2);
       if (d <= p1.radius + mBlade.halfWidth) {
-        this.bladeHitCooldowns.set(key, 0.44);
+        this.bladeHitCooldowns.set(key, 0.32);
         m.castFlash = 0.16;
 
         // INVERTE O GIRO do mob + mola de recuo para NÃO atravessar o herói!
@@ -2095,6 +2412,8 @@ export class GameEngine {
           this.audio.playSpellClash();
           this.hitStopTimer = Math.max(this.hitStopTimer, 0.024);
           this.spawnImpact(res.midX, res.midY, 'clash', '#ffe07d', '#ffffff', 0.24);
+          this.onParryGuardBonus(p1);
+          this.onParryGuardBonus(p2);
           break;
         }
       }
@@ -2585,7 +2904,7 @@ export class GameEngine {
 
     const procDmg = Math.max(4, Math.round(baseDmg * 0.42));
     if (syn.procKind === 'thermal_burst') {
-      this.applyAreaDamageAround(tx, ty, 44, procDmg, caster.elementId, 45);
+      this.applyAreaDamageAround(caster, tx, ty, 44, procDmg, caster.elementId, 45);
     } else if (syn.procKind === 'chain_arc') {
       const other = this.mobs.find((m) => m.id !== hitMob?.id && m.hp > 0);
       if (other) {
@@ -2600,7 +2919,7 @@ export class GameEngine {
       caster.addShield(Math.max(4, Math.round(caster.maxHp * 0.03)));
     } else if (syn.procKind === 'solar_nova') {
       caster.heal(Math.max(2, Math.round(caster.maxHp * 0.03)));
-      this.applyAreaDamageAround(caster.x, caster.y, 48, Math.round(procDmg * 0.7), caster.elementId, 40);
+      this.applyAreaDamageAround(caster, caster.x, caster.y, 48, Math.round(procDmg * 0.7), caster.elementId, 40);
     }
   }
 
@@ -2640,7 +2959,8 @@ export class GameEngine {
     }
 
     if (Math.random() < (mob.kind === 'boss' ? 1.0 : 0.18)) {
-      this.store.addGemDust(mob.kind === 'boss' ? 10 : 2);
+      const dustGain = Math.max(1, Math.round((mob.kind === 'boss' ? 10 : 2) * this.store.getActiveMap().dustMult));
+      this.store.addGemDust(dustGain);
     }
   }
 
@@ -2834,26 +3154,29 @@ export class GameEngine {
       b.life -= dt;
       b.angle += b.speed * dt;
       if (b.hitCooldown > 0) b.hitCooldown -= dt;
-      if (b.life <= 0 || !this.p1?.alive) {
+      const ownerBall = b.owner === 'p1' ? this.p1 : this.p2;
+      if (b.life <= 0 || !ownerBall?.alive) {
         this.orbitBlades.splice(i, 1);
         continue;
       }
       if (b.hitCooldown <= 0) {
-        const bx = this.p1.x + Math.cos(b.angle) * b.radius;
-        const by = this.p1.y + Math.sin(b.angle) * b.radius;
-        for (const m of [...this.mobs]) {
-          if (Math.hypot(m.x - bx, m.y - by) <= m.radius + 11) {
-            b.hitCooldown = 0.24;
-            this.spawnBurst(bx, by, b.color, '#ffffff', 6);
-            this.damageMob(m, b.damage, b.element, false, this.p1);
-            break;
-          }
-        }
-        if (this.mode === 'coliseum' && this.p2 && this.p2.alive && b.hitCooldown <= 0) {
-          if (Math.hypot(this.p2.x - bx, this.p2.y - by) <= this.p2.radius + 11) {
+        const bx = ownerBall.x + Math.cos(b.angle) * b.radius;
+        const by = ownerBall.y + Math.sin(b.angle) * b.radius;
+        if (this.mode === 'coliseum' && this.p2) {
+          const opp = b.owner === 'p1' ? this.p2 : this.p1;
+          if (opp.alive && Math.hypot(opp.x - bx, opp.y - by) <= opp.radius + 11) {
             b.hitCooldown = 0.28;
-            this.spawnBurst(bx, by, b.color, '#ffffff', 6);
-            this.damageCaster(this.p1, this.p2, b.element, b.damage, 45, false);
+            this.spawnImpact(bx, by, 'hit', b.color, '#ffffff', 0.18);
+            this.damageCaster(ownerBall, opp, b.element, b.damage, 45, false);
+          }
+        } else if (b.owner === 'p1') {
+          for (const m of [...this.mobs]) {
+            if (Math.hypot(m.x - bx, m.y - by) <= m.radius + 11) {
+              b.hitCooldown = 0.26;
+              this.spawnImpact(bx, by, 'hit', b.color, '#ffffff', 0.18);
+              this.damageMob(m, b.damage, b.element, false, this.p1);
+              break;
+            }
           }
         }
       }

@@ -1149,6 +1149,7 @@ export type UiIconName =
   | 'tab_build'
   | 'tab_gems'
   | 'tab_skills'
+  | 'tab_map'
   | 'tab_shop'
   | 'tab_coliseum'
   | 'pickaxe'
@@ -1197,6 +1198,8 @@ export function getUiIconUrl(name: UiIconName): string {
       return getCached('ui_tab_gems', MAT_GEM_T2, tonePal(BASE.c0, BASE.c1, BASE.c2, '#ffffff'));
     case 'tab_skills':
       return getCached('ui_tab_skills', MAT_TREE, tonePal(BASE.e0, BASE.e1, BASE.e2, '#e6ffec'));
+    case 'tab_map':
+      return getCached('ui_tab_map', MAT_SCROLL, tonePal('#5c4220', '#b88942', '#ebd094', '#fff7dc'));
     case 'tab_shop':
       return getCached('ui_tab_shop', MAT_CHEST, tonePal(BASE.b0, BASE.b1, BASE.b2, BASE.g3));
     case 'tab_coliseum':
@@ -1476,18 +1479,26 @@ export function getTalentIconUrl(skillId: SkillId): string {
       return getCached('tal_root', MAT_STAR_SP, tonePal('#6e4c14', '#c99736', '#f7d87c', '#fffbe6'), ['#332712', '#171108']);
     case 'power':
       return getCached('tal_power', MAT_SK_FIREBALL, tonePal('#7d1818', '#e03b3b', '#ff9d3b', '#fff5cc'), ['#381313', '#1a0808']);
+    case 'weapon_reach':
+      return getCached('tal_reach', MAT_SWORDS, tonePal('#6e3314', '#d97032', '#ffbe6b', '#ffffff'), ['#361b0e', '#170b06']);
     case 'crit_mastery':
       return getCached('tal_crit', MAT_SK_CRIT, tonePal('#751722', '#d9364a', '#ff8787', '#ffffff'), ['#361118', '#17080a']);
     case 'multishot':
       return getCached('tal_multi', MAT_SK_MULTISHOT, tonePal('#804c12', '#e89925', '#ffe169', '#ffffff'), ['#38230e', '#1a1006']);
     case 'attack_speed':
       return getCached('tal_aspd', MAT_SK_HASTE, tonePal('#143c78', '#3c8be8', '#8ad2ff', '#ffffff'), ['#102342', '#081121']);
+    case 'cdr_mastery':
+      return getCached('tal_cdr', MAT_AUTO_GEAR, tonePal('#13536e', '#2ec4e0', '#9ef7ff', '#ffffff'), ['#0e2b38', '#07151c']);
+    case 'skill_power':
+      return getCached('tal_skpow', MAT_SK_LIGHTNING, tonePal('#461a73', '#934be0', '#d7a8ff', '#ffffff'), ['#25103d', '#11071c']);
     case 'ult_fury':
       return getCached('tal_ult', MAT_SK_LIGHTNING, tonePal('#2b2075', '#6859e0', '#b8adff', '#ffffff'), ['#1a1440', '#0c091f']);
     case 'arcane_surge':
       return getCached('tal_surge', MAT_SK_VOID, tonePal('#13536e', '#2ec4e0', '#9ef7ff', '#ffffff'), ['#0e2b38', '#07151c']);
     case 'vitality':
       return getCached('tal_vit', MAT_HEART, tonePal('#185e2f', '#3eb863', '#8ff0aa', '#ffffff'), ['#11301b', '#08170d']);
+    case 'parry_guard':
+      return getCached('tal_parry', MAT_SK_SHIELD, tonePal('#16456e', '#3a9ce0', '#8ce4ff', '#ffffff'), ['#0e253b', '#07121d']);
     case 'gold_harvest':
       return getCached('tal_gold', MAT_GOLD, tonePal('#704d13', '#cf9c30', '#fae078', '#ffffff'), ['#33250e', '#171006']);
     case 'chest_hunter':

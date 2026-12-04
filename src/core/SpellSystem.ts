@@ -33,6 +33,7 @@ export interface SpellProjectileParams {
   clashPower?: number;
   knockback?: number;
   isUltimate?: boolean;
+  visualScale?: number;
 }
 
 export class SpellProjectile {
@@ -55,6 +56,7 @@ export class SpellProjectile {
   public clashPower: number;
   public knockback: number;
   public isUltimate: boolean;
+  public visualScale: number;
 
   public age = 0;
   public angle: number;
@@ -80,6 +82,7 @@ export class SpellProjectile {
     this.clashPower = p.clashPower ?? 1;
     this.knockback = p.knockback ?? 75;
     this.isUltimate = p.isUltimate ?? false;
+    this.visualScale = p.visualScale ?? 1.0;
     this.angle = Math.atan2(p.vy, p.vx);
   }
 }

@@ -94,10 +94,11 @@ export class ArenaRenderer {
   }
 
   private drawOrbitBlades(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
-    if (!engine.p1?.alive) return;
     for (const b of engine.orbitBlades) {
-      const bx = engine.p1.x + Math.cos(b.angle) * b.radius;
-      const by = engine.p1.y + Math.sin(b.angle) * b.radius;
+      const ownerBall = b.owner === 'p1' ? engine.p1 : engine.p2;
+      if (!ownerBall?.alive) continue;
+      const bx = ownerBall.x + Math.cos(b.angle) * b.radius;
+      const by = ownerBall.y + Math.sin(b.angle) * b.radius;
       const tangent = b.angle + Math.PI * 0.5;
       const spr = getOrbitSprite(b.style, b.element);
       blitRotated(ctx, spr.canvas, bx, by, tangent, Math.floor(spr.canvas.width * 0.5), spr.cy);
@@ -233,50 +234,62 @@ export class ArenaRenderer {
     const cx = Math.round(ARENA_W * 0.5);
     const cy = Math.round(ARENA_H * 0.5);
 
+    const mapTheme = engine.store.getActiveMap().theme;
+
+    // Moldura de alvenaria de pedra gótica em volta da arena (inspirada na referência!)
+    const drawGothicMasonry = (outerCol: string, brickCol: string, trimCol: string) => {
+      px(ctx, 0, 0, ARENA_W, ARENA_H, '#0d0b0d');
+      px(ctx, left - 11, top - 11, innerW + 22, innerH + 22, outerCol);
+      // Tijolos sutis nas bordas superior/inferior e laterais
+      for (let x = left - 10; x < right + 8; x += 14) {
+        px(ctx, x, top - 10, 12, 4, brickCol);
+        px(ctx, x, bottom + 6, 12, 4, brickCol);
+      }
+      for (let y = top - 6; y < bottom + 6; y += 14) {
+        px(ctx, left - 10, y, 4, 12, brickCol);
+        px(ctx, right + 6, y, 4, 12, brickCol);
+      }
+      // Filigrana dourada / metálica dupla interna
+      px(ctx, left - 5, top - 5, innerW + 10, innerH + 10, '#141112');
+      px(ctx, left - 4, top - 4, innerW + 8, 1, trimCol);
+      px(ctx, left - 4, bottom + 3, innerW + 8, 1, trimCol);
+      px(ctx, left - 4, top - 4, 1, innerH + 8, trimCol);
+      px(ctx, right + 3, top - 4, 1, innerH + 8, trimCol);
+      // Pontinhos de canto em ouro antigo
+      px(ctx, left - 5, top - 5, 2, 2, '#f0d28b');
+      px(ctx, right + 3, top - 5, 2, 2, '#f0d28b');
+      px(ctx, left - 5, bottom + 3, 2, 2, '#f0d28b');
+      px(ctx, right + 3, bottom + 3, 2, 2, '#f0d28b');
+      px(ctx, left - 2, top - 2, innerW + 4, innerH + 4, '#100d0e');
+    };
+
     if (engine.mode === 'coliseum') {
-      // === TEMA COLISEU 1x1 (MÁRMORE & AREIA DOURADA) ===
-      px(ctx, 0, 0, ARENA_W, ARENA_H, '#1a120d');
-      px(ctx, left - 8, top - 8, innerW + 16, innerH + 16, '#5c4330');
-      px(ctx, left - 6, top - 6, innerW + 12, innerH + 12, '#8c6b4f');
-      px(ctx, left - 5, top - 5, innerW + 10, 2, '#d4b483');
-      px(ctx, left - 2, top - 2, innerW + 4, innerH + 4, '#2b1d14');
+      // === TEMA COLISEU GÓTICO (OBSIDIANA & OURO ANTIGO — FIEL À REFERÊNCIA!) ===
+      drawGothicMasonry('#1c191a', '#2b2626', '#9e8253');
 
-      // Estandartes carmesim nas paredes do Coliseu
-      px(ctx, cx - 32, top - 6, 64, 4, '#9e2835');
-      px(ctx, cx - 28, top - 5, 56, 2, '#ffcd75');
-      px(ctx, cx - 32, bottom + 2, 64, 4, '#124e89');
-      px(ctx, cx - 28, bottom + 3, 56, 2, '#73eff7');
-
-      // Piso de areia batida pixelada
-      px(ctx, left, top, innerW, innerH, '#3b2b1e');
+      // Piso xadrez escuro de pedra polida
+      px(ctx, left, top, innerW, innerH, '#252120');
       const tile = 16;
       for (let y = top; y < bottom; y += tile) {
         for (let x = left; x < right; x += tile) {
           const tx = Math.floor((x - left) / tile);
           const ty = Math.floor((y - top) / tile);
           if ((tx + ty) % 2 === 0) {
-            px(ctx, x, y, Math.min(tile, right - x), Math.min(tile, bottom - y), '#433122');
-          }
-          if ((tx * 5 + ty * 9) % 7 === 0) {
-            px(ctx, x + 5, y + 7, 2, 1, '#57412e');
+            px(ctx, x, y, Math.min(tile, right - x), Math.min(tile, bottom - y), '#2d2826');
           }
         }
       }
 
-      // Círculo central de gladiadores do Coliseu
-      drawPixelCircleOutline(ctx, cx, cy, 56, '#6e523a', false);
-      drawPixelCircleOutline(ctx, cx, cy, 48, '#543d2a', true, this.animTime * 1.5);
-      drawPixelCircleOutline(ctx, cx, cy, 20, '#6e523a', false);
+      // Círculos rúnicos centrais sutis do Coliseu
+      drawPixelCircleOutline(ctx, cx, cy, 52, '#614e36', false);
+      drawPixelCircleOutline(ctx, cx, cy, 44, '#473928', true, this.animTime * 1.4);
+      drawPixelCircleOutline(ctx, cx, cy, 18, '#614e36', false);
       for (let x = left + 8; x < right - 8; x += 6) {
-        if (Math.abs(x - cx) > 58) px(ctx, x, cy, 3, 1, '#5c4430');
+        if (Math.abs(x - cx) > 56) px(ctx, x, cy, 3, 1, '#4f402e');
       }
     } else if (engine.mode === 'gem_mine') {
       // === TEMA MINA DE GEMAS (CAVERNA CRISTALINA) ===
-      px(ctx, 0, 0, ARENA_W, ARENA_H, '#090b17');
-      px(ctx, left - 8, top - 8, innerW + 16, innerH + 16, '#1c2447');
-      px(ctx, left - 6, top - 6, innerW + 12, innerH + 12, '#2d3b70');
-      px(ctx, left - 5, top - 5, innerW + 10, 2, '#73eff7');
-      px(ctx, left - 2, top - 2, innerW + 4, innerH + 4, '#0f1329');
+      drawGothicMasonry('#131930', '#1f2a4f', '#6bcde0');
 
       px(ctx, left, top, innerW, innerH, '#121630');
       const tile = 16;
@@ -294,34 +307,30 @@ export class ArenaRenderer {
       }
       drawPixelCircleOutline(ctx, cx, cy, 46, '#284578', true, this.animTime * 3);
     } else {
-      // === TEMA SANTUÁRIO DARK FANTASY (OBSIDIANA & BRONZE ANTIGO) ===
-      px(ctx, 0, 0, ARENA_W, ARENA_H, '#110f10');
-      px(ctx, left - 8, top - 8, innerW + 16, innerH + 16, '#231e1d');
-      px(ctx, left - 6, top - 6, innerW + 12, innerH + 12, '#3c3229');
-      px(ctx, left - 5, top - 5, innerW + 10, 1, '#b89c6f');
-      px(ctx, left - 5, bottom + 4, innerW + 10, 1, '#786346');
-      px(ctx, left - 2, top - 2, innerW + 4, innerH + 4, '#141111');
+      // === TEMA DINÂMICO DO BIOMA / MASMORRA SELECIONADA NO MAPA! ===
+      drawGothicMasonry(mapTheme.borderOuter, mapTheme.borderInner, mapTheme.trimGold);
 
-      px(ctx, left, top, innerW, innerH, '#181515');
+      px(ctx, left, top, innerW, innerH, mapTheme.floorB);
       const tile = 16;
       for (let y = top; y < bottom; y += tile) {
         for (let x = left; x < right; x += tile) {
           const tx = Math.floor((x - left) / tile);
           const ty = Math.floor((y - top) / tile);
           if ((tx + ty) % 2 === 0) {
-            px(ctx, x, y, Math.min(tile, right - x), Math.min(tile, bottom - y), '#1d1919');
+            px(ctx, x, y, Math.min(tile, right - x), Math.min(tile, bottom - y), mapTheme.floorA);
           }
           if ((tx * 7 + ty * 13) % 11 === 0) {
-            px(ctx, x + 3, y + 4, 3, 1, '#2a2422');
+            px(ctx, x + 3, y + 4, 3, 1, mapTheme.borderInner);
           }
         }
       }
 
-      drawPixelCircleOutline(ctx, cx, cy, 42, '#332b24', true, this.animTime * 2);
-      drawPixelCircleOutline(ctx, cx, cy, 24, '#3d332a', false);
+      drawPixelCircleOutline(ctx, cx, cy, 46, mapTheme.ringColor, false);
+      drawPixelCircleOutline(ctx, cx, cy, 38, mapTheme.borderInner, true, this.animTime * 1.8);
+      drawPixelCircleOutline(ctx, cx, cy, 18, mapTheme.ringColor, false);
     }
 
-    // 4 Braseiros ou Cristais animados nos cantos
+    // 4 Braseiros ou Cristais animados nos cantos (cores adaptadas ao Bioma!)
     const corners = [
       [left + 9, top + 9],
       [right - 10, top + 9],
@@ -329,6 +338,10 @@ export class ArenaRenderer {
       [right - 10, bottom - 10],
     ];
     const flicker = Math.floor(this.animTime * 9);
+    const tGlow = engine.mode === 'coliseum' ? '#c88032' : mapTheme.torchGlow;
+    const tMid = engine.mode === 'coliseum' ? '#feae34' : mapTheme.torchMid;
+    const tCore = engine.mode === 'coliseum' ? '#fff3a1' : mapTheme.torchCore;
+
     for (let i = 0; i < corners.length; i++) {
       const [bx, by] = corners[i];
       if (engine.mode === 'gem_mine') {
@@ -336,35 +349,43 @@ export class ArenaRenderer {
         px(ctx, bx - 1, by - 4, 3, 5, '#2ce8f5');
         px(ctx, bx, by - 3, 1, 2, '#ffffff');
       } else {
-        drawPixelDisc(ctx, bx, by, 4, engine.mode === 'coliseum' ? '#8c6b4f' : '#343c5c', '#0d0e16');
+        drawPixelDisc(ctx, bx, by, 4, '#3a3028', '#0d0b0d');
         ctx.save();
-        ctx.globalAlpha = 0.12 + ((flicker + i) % 2) * 0.04;
-        drawPixelDisc(ctx, bx, by, 18, '#c88032');
-        ctx.globalAlpha = 0.22 + ((flicker + i) % 2) * 0.05;
-        drawPixelDisc(ctx, bx, by, 10, '#feae34');
+        ctx.globalAlpha = 0.14 + ((flicker + i) % 2) * 0.04;
+        drawPixelDisc(ctx, bx, by, 17, tGlow);
+        ctx.globalAlpha = 0.24 + ((flicker + i) % 2) * 0.05;
+        drawPixelDisc(ctx, bx, by, 9, tMid);
         ctx.restore();
         const fH = 2 + ((flicker + i) % 3);
-        px(ctx, bx - 2, by - 1, 5, 2, '#e43b44');
-        px(ctx, bx - 1, by - fH, 3, fH + 1, '#feae34');
-        px(ctx, bx, by - fH + 1, 1, 2, '#fff3a1');
+        px(ctx, bx - 2, by - 1, 5, 2, tGlow);
+        px(ctx, bx - 1, by - fH, 3, fH + 1, tMid);
+        px(ctx, bx, by - fH + 1, 1, 2, tCore);
       }
     }
 
-    // Cinzas e brasas flutuantes atmosféricas estilo Souls-like
+    // Partículas atmosféricas sutis do bioma (brasas, neve, esporos, poeira dourada, faíscas)
     ctx.save();
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 12; i++) {
       const seed = i * 37.7;
       const speed = 10 + (i % 4) * 4;
       const ex = left + 8 + ((seed * 13 + Math.sin(this.animTime * 0.9 + i) * 14) % (innerW - 16) + (innerW - 16)) % (innerW - 16);
       const ey = bottom - 6 - ((this.animTime * speed + seed * 9) % (innerH - 12));
-      ctx.globalAlpha = 0.28 + ((i + flicker) % 3) * 0.14;
+      ctx.globalAlpha = 0.26 + ((i + flicker) % 3) * 0.12;
       px(
         ctx,
         ex,
         ey,
         i % 3 === 0 ? 2 : 1,
         i % 3 === 0 ? 2 : 1,
-        engine.mode === 'gem_mine' ? '#73eff7' : i % 2 === 0 ? '#feae34' : '#c8ab78'
+        engine.mode === 'gem_mine'
+          ? '#73eff7'
+          : engine.mode === 'coliseum'
+          ? i % 2 === 0
+            ? '#feae34'
+            : '#c8ab78'
+          : i % 2 === 0
+          ? mapTheme.moteA
+          : mapTheme.moteB
       );
     }
     ctx.restore();
@@ -934,7 +955,7 @@ export class ArenaRenderer {
     for (const p of projectiles) {
       const spr = getProjectileSprite(p.style, p.element, frame);
       const rot = p.style === 'wind_blade' ? p.age * 16 : p.angle;
-      blitRotated(ctx, spr.canvas, p.x, p.y, rot, spr.cx, spr.cy);
+      blitRotated(ctx, spr.canvas, p.x, p.y, rot, spr.cx, spr.cy, 1, 1, p.visualScale ?? 1);
     }
   }
 

@@ -52,12 +52,16 @@ export type GemKind = 'rubi' | 'safira' | 'esmeralda' | 'topazio' | 'ametista' |
 export type SkillId =
   | 'root_awaken'
   | 'power'
+  | 'weapon_reach'
   | 'crit_mastery'
   | 'multishot'
   | 'attack_speed'
+  | 'cdr_mastery'
+  | 'skill_power'
   | 'ult_fury'
   | 'arcane_surge'
   | 'vitality'
+  | 'parry_guard'
   | 'gold_harvest'
   | 'chest_hunter';
 
@@ -152,6 +156,7 @@ export interface PlayerSaveData {
   skillPoints: number;
   floor: number;
   maxFloor: number;
+  activeMapId?: string;
   totalKills: number;
   autoCastSkills: boolean;
   tournament: ColiseumTournamentState;
@@ -160,6 +165,7 @@ export interface PlayerSaveData {
   equipped: EquippedBuildIds;
   classGear?: Partial<Record<HeroClassId, { weaponUid: string; grimoireUid: string | null }>>;
   skills: Record<SkillId, number>;
+  skillUpgrades?: Record<string, Partial<Record<string, number>>>;
   shopOffers: ShopOffer[];
 }
 
@@ -181,7 +187,11 @@ export interface CombatLoadout {
   weaponName: string;
   weaponRarity: Rarity;
   weaponUpgrade: number;
-  weaponScale?: number; // Escala visual e de alcance da arma (aumenta em dificuldades maiores!)
+  weaponScale?: number; // Escala visual e de alcance da arma (cresce com talento ou dificuldade!)
+  skillCooldownMult?: number; // Redutor de cooldown das 3 skills (1.0 = padrão, 0.70 = -30% CDR!)
+  skillPowerMult?: number; // Multiplicador de dano/cura das 3 skills ativas
+  parryGuardLevel?: number; // Nível de Reflexo de Aparar (escudo + redução de CD ao aparar arma x arma!)
+  skillUpgrades?: Record<string, Partial<Record<string, number>>>; // Árvore de especialização de cada skill ativa!
   bonusHp: number;
   bonusShield: number;
   damageMult: number;

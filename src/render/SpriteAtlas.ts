@@ -601,13 +601,14 @@ export function blitRotated(
   ox: number,
   oy: number,
   flipY = 1,
-  alpha = 1
+  alpha = 1,
+  scale = 1
 ): void {
   ctx.save();
   if (alpha < 1) ctx.globalAlpha *= alpha;
   ctx.translate(Math.round(x), Math.round(y));
   ctx.rotate(angle);
-  if (flipY < 0) ctx.scale(1, -1);
+  if (scale !== 1 || flipY < 0) ctx.scale(scale, scale * flipY);
   ctx.drawImage(canvas, -ox, -oy);
   ctx.restore();
 }

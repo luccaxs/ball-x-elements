@@ -1,4 +1,5 @@
 import { getHeroClass, getHeroSkin, HERO_CLASSES, HERO_SKINS } from '../core/ClassSkinData';
+import { DUNGEON_MAPS, DungeonMapId, getDungeonMap } from '../core/DungeonMapData';
 import { getElement } from '../core/ElementData';
 import { resolveClassSynergy } from '../core/ElementSynergy';
 import { GameEngine } from '../core/GameEngine';
@@ -23,6 +24,13 @@ import {
   getXpForNextLevel,
   ProgressStore,
 } from '../core/ProgressStore';
+import {
+  SkillUpgradeNodeId,
+  computeSkillModifiers,
+  getSkillPointsSpent,
+  getSkillUpgradeNode,
+  isSkillUpgradeNodeUnlocked,
+} from '../core/SkillUpgradeTree';
 import {
   ChestCategory,
   EquipSlot,
@@ -51,7 +59,7 @@ import {
 } from '../render/PixelIcons';
 import { mountBootSequence } from './BootOverlay';
 
-type DrawerKind = null | 'status' | 'build' | 'gems' | 'skills' | 'shop' | 'coliseum';
+type DrawerKind = null | 'status' | 'build' | 'map' | 'shop' | 'coliseum';
 
 export class GameUI {
   private readonly root: HTMLElement;
@@ -62,10 +70,15 @@ export class GameUI {
 
   private openDrawer: DrawerKind = null;
   private profileSubTab: 'profile' | 'classes' | 'skins' | 'equip' = 'profile';
+  private buildSubTab: 'equip' | 'gems' | 'skills' = 'equip';
+  private selectedMapId: DungeonMapId = 'floresta_sombria';
   private editingName = false;
   private buildSlotFilter: EquipSlot = 'weapon';
   private selectedItemUid: string | null = null;
-  private selectedSkillId: SkillId = 'gold_harvest';
+  private selectedSkillId: SkillId = 'cdr_mastery';
+  private skillsViewMode: 'per_skill' | 'general' = 'per_skill';
+  private selectedActiveSkillSlot: 0 | 1 | 2 = 0;
+  private selectedSkillUpgradeNode: SkillUpgradeNodeId = 'focus';
   private shopSubTab: 'chests' | 'weapons' = 'chests';
 
   private rafId: number | null = null;
@@ -125,50 +138,40 @@ export class GameUI {
   }
 
   private mountShell(): void {
+    this.selectedMapId = this.store.getActiveMap().id;
     this.root.innerHTML = `
       <div class="phone-shell" id="phone-shell">
-        <div class="top-hud">
+        <div class="top-hud gothic-hud">
           <div class="hud-main-row">
             <div class="portrait-cluster">
-              <div class="portrait-box df-frame" id="btn-portrait-status" title="Abrir Status e Equipamentos">
-                <div class="portrait-orb" id="hud-portrait-orb"></div>
-                <span class="portrait-lvl" id="hud-hero-lvl">Nv.1</span>
+              <button class="lvl-medallion" id="btn-portrait-status" title="Abrir Perfil, Classes e Skins">
+                <span class="lvl-medallion-num" id="hud-hero-lvl-num">1</span>
+                <span class="lvl-medallion-tag" id="hud-hero-lvl">NV. 1</span>
                 <span class="red-dot hidden" id="portrait-red-dot"></span>
-              </div>
-              <div class="tapered-bars">
-                <div class="tbar-row">
-                  <span class="tbar-ico">${uiIco('hp', 10)}</span>
-                  <div class="tbar-track w-hp"><div class="tbar-fill hp" id="bar-hp" style="width:100%"></div></div>
-                </div>
-                <div class="tbar-row">
-                  <span class="tbar-ico">${uiIco('ult', 10)}</span>
-                  <div class="tbar-track w-mana"><div class="tbar-fill mana" id="bar-ult" style="width:0%"></div></div>
-                </div>
-                <div class="tbar-row">
-                  <span class="tbar-ico">${uiIco('xp', 10)}</span>
-                  <div class="tbar-track w-xp"><div class="tbar-fill xp" id="bar-xp" style="width:0%"></div></div>
-                </div>
+              </button>
+              <div class="tapered-bars gothic-bars">
+                <div class="tbar-track w-hp"><div class="tbar-fill hp" id="bar-hp" style="width:100%"></div></div>
+                <div class="tbar-track w-mana"><div class="tbar-fill mana" id="bar-ult" style="width:0%"></div></div>
+                <div class="tbar-track w-xp"><div class="tbar-fill xp" id="bar-xp" style="width:0%"></div></div>
               </div>
             </div>
 
             <div class="hud-right-col">
-              <div class="page-plaque df-frame" id="hud-stage-plaque">ANDAR 1</div>
-              <div class="hud-sub-tools">
-                <span class="res-badge" id="hud-gold">${uiIco('gold', 11)}<span id="hud-gold-val">0</span></span>
-                <span class="res-badge gem" id="hud-dust">${uiIco('shard', 11)}<span id="hud-dust-val">0</span></span>
-                <span class="res-badge sp" id="hud-sp">${uiIco('sp', 11)}<span id="hud-sp-val">0</span></span>
-                <button class="tiny-tool" id="btn-speed">1x</button>
-                <button class="tiny-tool" id="btn-mute" title="Silenciar / Ativar Áudio">${uiIco(this.audio.muted ? 'sound_off' : 'sound_on', 12)}</button>
-                <button class="tiny-tool" id="btn-settings" title="Configurações e Volume">${uiIco('settings', 12)}</button>
-                <button class="tiny-tool hidden" id="btn-exit-mode" title="Voltar ao Farm PvE" style="border-color:#8e2323">${uiIco('return', 12)}</button>
+              <button class="stage-title-btn" id="hud-stage-plaque" title="Abrir Mapa das Masmorras">FLORESTA · ANDAR 1</button>
+              <div class="hud-sub-tools gothic-tools">
+                <span class="res-chip gold" id="hud-gold">${uiIco('gold', 12)}<span id="hud-gold-val">0</span></span>
+                <span class="res-chip gem" id="hud-dust">${uiIco('shard', 12)}<span id="hud-dust-val">0</span></span>
+                <button class="gothic-tool" id="btn-speed" title="Velocidade do Combate">1X</button>
+                <button class="gothic-tool" id="btn-settings" title="Configurações e Áudio">${uiIco('settings', 13)}</button>
+                <button class="gothic-tool exit hidden" id="btn-exit-mode" title="Voltar ao Farm PvE">${uiIco('return', 12)}</button>
               </div>
             </div>
           </div>
 
-          <div class="hud-meta-strip" id="hud-meta-strip"></div>
+          <div class="hud-meta-strip gothic-meta" id="hud-meta-strip"></div>
         </div>
 
-        <!-- FAIXA INTERATIVA DE PRÓXIMO PASSO (CLICÁVEL PARA IR DIRETO À AÇÃO) -->
+        <!-- FAIXA DISCRETA DE PRÓXIMO PASSO (OCULTA NO COLISEU PARA TELA LIMPA) -->
         <button class="guide-strip" id="guide-strip" title="Toque para ir direto à atualização">
           <span class="guide-strip-left">
             <span class="red-dot-inline" id="guide-strip-dot"></span>
@@ -181,35 +184,33 @@ export class GameUI {
           <canvas id="live-canvas"></canvas>
         </div>
 
-        <!-- REFERÊNCIA #2: SKILL CASTING HUD PIXEL ART (1, 2, 3 + AUTO) -->
-        <div class="skill-hotbar" id="skill-hotbar"></div>
+        <!-- SKILL CASTING HOTBAR GÓTICA (1, 2, 3 + AUTO) -->
+        <div class="skill-hotbar gothic-hotbar" id="skill-hotbar"></div>
 
         <div class="drawer-sheet hidden" id="drawer-sheet">
           <div class="drawer-header">
-            <span class="drawer-title" id="drawer-title">STATUS</span>
+            <span class="drawer-title" id="drawer-title">PERFIL</span>
             <button class="df-btn small crimson" id="btn-close-drawer">X</button>
           </div>
           <div class="drawer-body" id="drawer-body"></div>
         </div>
 
-        <div class="bottom-dock">
+        <!-- DOCK REDUZIDO (5 ABAS LIMPAS — GEMAS E SKILLS AGORA DENTRO DE BUILD!) -->
+        <div class="bottom-dock gothic-dock">
           <button class="dock-btn" data-drawer="status" id="dock-status">
-            <span class="ico">${uiIco('profile', 16)}</span><span>PERFIL</span>
+            <span class="ico">${uiIco('profile', 17)}</span><span>PERFIL</span>
           </button>
           <button class="dock-btn" data-drawer="build" id="dock-build">
-            <span class="ico">${uiIco('tab_build', 16)}</span><span>BUILD</span>
+            <span class="ico">${uiIco('tab_build', 17)}</span><span>BUILD</span>
           </button>
-          <button class="dock-btn" data-drawer="gems" id="dock-gems">
-            <span class="ico">${uiIco('tab_gems', 16)}</span><span>GEMAS</span>
-          </button>
-          <button class="dock-btn" data-drawer="skills" id="dock-skills">
-            <span class="ico">${uiIco('tab_skills', 16)}</span><span>SKILLS</span>
+          <button class="dock-btn" data-drawer="map" id="dock-map">
+            <span class="ico">${uiIco('tab_map', 17)}</span><span>MAPA</span>
           </button>
           <button class="dock-btn" data-drawer="shop" id="dock-shop">
-            <span class="ico">${uiIco('tab_shop', 16)}</span><span>LOJA</span>
+            <span class="ico">${uiIco('tab_shop', 17)}</span><span>LOJA</span>
           </button>
           <button class="dock-btn" data-drawer="coliseum" id="dock-coliseum">
-            <span class="ico">${uiIco('tab_coliseum', 16)}</span><span>COLISEU</span>
+            <span class="ico">${uiIco('tab_coliseum', 17)}</span><span>COLISEU</span>
           </button>
         </div>
       </div>
@@ -224,18 +225,22 @@ export class GameUI {
       this.toggleDrawer(this.openDrawer === 'status' ? null : 'status');
     });
 
+    document.getElementById('hud-stage-plaque')?.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.playClick();
+      if (this.engine.mode === 'coliseum') {
+        this.toggleDrawer(this.openDrawer === 'coliseum' ? null : 'coliseum');
+      } else {
+        this.toggleDrawer(this.openDrawer === 'map' ? null : 'map');
+      }
+    });
+
     document.getElementById('btn-speed')?.addEventListener('click', () => {
       const next =
         this.engine.speedMultiplier === 1 ? 1.5 : this.engine.speedMultiplier === 1.5 ? 2 : 1;
       this.engine.speedMultiplier = next;
       const b = document.getElementById('btn-speed');
-      if (b) b.textContent = `${next}x`;
-    });
-
-    document.getElementById('btn-mute')?.addEventListener('click', () => {
-      this.audio.setMuted(!this.audio.muted);
-      const b = document.getElementById('btn-mute');
-      if (b) b.innerHTML = uiIco(this.audio.muted ? 'sound_off' : 'sound_on', 12);
+      if (b) b.textContent = `${next}X`;
     });
 
     document.getElementById('btn-settings')?.addEventListener('click', () => {
@@ -259,12 +264,16 @@ export class GameUI {
       this.audio.unlock();
       this.audio.playClick();
       const guide = this.computeNextGuide();
+      if (guide.preselectBuildTab) {
+        this.buildSubTab = guide.preselectBuildTab;
+      }
       if (guide.preselectSlot) {
         this.buildSlotFilter = guide.preselectSlot;
         this.selectedItemUid = guide.preselectItemUid ?? null;
       }
       if (guide.preselectSkill) {
         this.selectedSkillId = guide.preselectSkill;
+        this.skillsViewMode = 'general';
       }
       this.toggleDrawer(guide.targetDrawer);
     });
@@ -388,6 +397,7 @@ export class GameUI {
     text: string;
     cta: string;
     targetDrawer: DrawerKind;
+    preselectBuildTab?: 'equip' | 'gems' | 'skills';
     preselectSlot?: EquipSlot;
     preselectItemUid?: string;
     preselectSkill?: SkillId;
@@ -403,6 +413,7 @@ export class GameUI {
         text: `Nova Alma Lendária: ${unseenSoul.name}!`,
         cta: 'EQUIPAR',
         targetDrawer: 'build',
+        preselectBuildTab: 'equip',
         preselectSlot: 'soul',
         preselectItemUid: unseenSoul.uid,
       };
@@ -415,7 +426,8 @@ export class GameUI {
           urgent: true,
           text: `${d.skillPoints} Ponto(s)! Upe Vitalidade para liberar Ouro PvE`,
           cta: 'SKILLS',
-          targetDrawer: 'skills',
+          targetDrawer: 'build',
+          preselectBuildTab: 'skills',
           preselectSkill: 'vitality',
         };
       }
@@ -423,7 +435,8 @@ export class GameUI {
         urgent: true,
         text: 'Libere Colheita de Ouro para mobs droparem Ouro!',
         cta: 'SKILLS',
-        targetDrawer: 'skills',
+        targetDrawer: 'build',
+        preselectBuildTab: 'skills',
         preselectSkill: 'gold_harvest',
       };
     }
@@ -434,7 +447,8 @@ export class GameUI {
         urgent: true,
         text: 'Você tem uma Gema livre! Encaixe na sua arma',
         cta: 'GEMAS',
-        targetDrawer: 'gems',
+        targetDrawer: 'build',
+        preselectBuildTab: 'gems',
       };
     }
 
@@ -444,7 +458,8 @@ export class GameUI {
         urgent: true,
         text: '3 Gemas iguais prontas para Fusão de Tier!',
         cta: 'FUNDIR',
-        targetDrawer: 'gems',
+        targetDrawer: 'build',
+        preselectBuildTab: 'gems',
       };
     }
 
@@ -458,6 +473,7 @@ export class GameUI {
         text: firstUnseen ? `Novo item: ${firstUnseen.name}!` : 'Equipamento pronto para equipar no Arsenal!',
         cta: 'BUILD',
         targetDrawer: 'build',
+        preselectBuildTab: 'equip',
         preselectSlot: slot,
         preselectItemUid: firstUnseen?.uid,
       };
@@ -467,9 +483,10 @@ export class GameUI {
     if (d.skillPoints > 0) {
       return {
         urgent: true,
-        text: `${d.skillPoints} Ponto(s) de Talento prontos para distribuir!`,
+        text: `${d.skillPoints} Ponto(s) de Talento prontos (CDR, Alcance, Aparar)!`,
         cta: 'SKILLS',
-        targetDrawer: 'skills',
+        targetDrawer: 'build',
+        preselectBuildTab: 'skills',
       };
     }
 
@@ -479,7 +496,8 @@ export class GameUI {
         urgent: true,
         text: `${d.gemDust} Fragmentos! Lapide uma nova Gema`,
         cta: 'GEMAS',
-        targetDrawer: 'gems',
+        targetDrawer: 'build',
+        preselectBuildTab: 'gems',
       };
     }
 
@@ -527,22 +545,25 @@ export class GameUI {
       } else {
         badge.className = 'red-dot';
         badge.style.top = '3px';
-        badge.style.right = '4px';
+        badge.style.right = '6px';
       }
       btn.appendChild(badge);
     };
 
+    // BUILD agrega badges de Equipamentos + Gemas + Skills!
+    const buildTotal = b.build + b.gems + b.skills;
     applyDockBadge('dock-status', b.status, false);
-    applyDockBadge('dock-build', b.build, true);
-    applyDockBadge('dock-gems', b.gems, true);
-    applyDockBadge('dock-skills', b.skills, true);
+    applyDockBadge('dock-build', buildTotal, true);
     applyDockBadge('dock-shop', b.shop, false);
     applyDockBadge('dock-coliseum', b.coliseum, false);
 
     const portraitDot = document.getElementById('portrait-red-dot');
     if (portraitDot) portraitDot.classList.toggle('hidden', b.status <= 0);
 
-    // Atualiza faixa interativa de próximo passo
+    // Faixa interativa oculta durante o Coliseu para tela limpa fiel à referência!
+    const gStrip = document.getElementById('guide-strip');
+    if (gStrip) gStrip.classList.toggle('hidden', this.engine.mode === 'coliseum');
+
     const guide = this.computeNextGuide();
     const gDot = document.getElementById('guide-strip-dot');
     const gTxt = document.getElementById('guide-strip-text');
@@ -569,13 +590,7 @@ export class GameUI {
   private syncTopHud(): void {
     const d = this.store.data;
     const p1 = this.engine.p1;
-    const pal = p1.element.palette;
-    const skinPal = getHeroSkin(d.activeSkin).bodyPalette;
-
-    const orb = document.getElementById('hud-portrait-orb');
-    if (orb) {
-      orb.style.background = `radial-gradient(circle at 32% 30%, ${skinPal.highlight}, ${skinPal.mid} 55%, ${skinPal.dark})`;
-    }
+    const activeMap = this.store.getActiveMap();
 
     const setTxt = (id: string, txt: string) => {
       const el = document.getElementById(id);
@@ -586,13 +601,19 @@ export class GameUI {
       if (el) el.style.width = `${Math.max(0, Math.min(100, pct))}%`;
     };
 
-    setTxt('hud-hero-lvl', `Nv.${d.heroLevel}`);
+    setTxt('hud-hero-lvl-num', `${d.heroLevel}`);
+    setTxt('hud-hero-lvl', `NV. ${d.heroLevel}`);
     setTxt('hud-gold-val', `${d.gold}`);
     setTxt('hud-dust-val', `${d.gemDust}`);
-    setTxt('hud-sp-val', `${d.skillPoints}`);
 
     setW('bar-hp', (p1.hp / p1.maxHp) * 100);
-    setW('bar-ult', p1.ultCharge);
+    const bluePct =
+      (p1.loadout.heroClass ?? 'conjurador') === 'conjurador'
+        ? p1.ultCharge
+        : p1.maxShield > 0
+        ? (p1.shield / p1.maxShield) * 100
+        : 0;
+    setW('bar-ult', bluePct);
     setW('bar-xp', (d.heroXp / getXpForNextLevel(d.heroLevel)) * 100);
 
     const plaque = document.getElementById('hud-stage-plaque');
@@ -604,7 +625,7 @@ export class GameUI {
       } else if (this.engine.mode === 'gem_mine') {
         plaque.textContent = `MINA · ${Math.ceil(Math.max(0, this.engine.gemMineTimer))}s`;
       } else {
-        plaque.textContent = `ANDAR ${d.floor}`;
+        plaque.textContent = `${activeMap.shortName.toUpperCase()} · ANDAR ${d.floor}`;
       }
     }
     if (exitBtn) exitBtn.classList.toggle('hidden', this.engine.mode === 'farm');
@@ -615,17 +636,23 @@ export class GameUI {
 
     if (this.engine.mode === 'coliseum' && this.engine.p2) {
       const p2 = this.engine.p2;
-      const p2Pct = Math.round((p2.hp / p2.maxHp) * 100);
+      const p2Pct = Math.max(0, Math.min(100, Math.round((p2.hp / p2.maxHp) * 100)));
       meta.innerHTML = `
-        <span style="display:inline-flex;align-items:center;gap:4px;color:${pal.light}">
-          ${elemIco(p1.elementId, 11)} ${p1.loadout.weaponName} +${p1.loadout.weaponUpgrade} (${p1.hp})
-        </span>
-        <div style="display:flex;align-items:center;gap:5px">
-          <span style="display:inline-flex;align-items:center;gap:3px;color:${this.engine.coliseumIsBoss ? '#dfbe82' : '#d94646'}">
-            ${this.engine.coliseumIsBoss ? uiIco('boss_skull', 11) : ''} ${this.engine.coliseumOpponentName} (${p2.hp})
-          </span>
-          <div style="width:48px;height:6px;background:#0d0b0b;border:1px solid #4c3f30">
-            <div style="height:100%;width:${p2Pct}%;background:#d94646"></div>
+        <div class="boss-hud-banner">
+          <div class="boss-hud-name">${this.engine.coliseumOpponentName.toUpperCase()} (${p2.hp})</div>
+          <div class="boss-hp-bar">
+            <div class="boss-hp-fill" style="width:${p2Pct}%"></div>
+          </div>
+        </div>
+      `;
+    } else if (this.engine.mode === 'farm' && this.engine.waveInFloor === 4) {
+      const boss = this.engine.mobs.find((m) => m.kind === 'boss');
+      const bPct = boss ? Math.max(0, Math.min(100, Math.round((boss.hp / boss.maxHp) * 100))) : 0;
+      meta.innerHTML = `
+        <div class="boss-hud-banner">
+          <div class="boss-hud-name">${(boss?.name ?? activeMap.bossName).toUpperCase()} (${boss?.hp ?? 0})</div>
+          <div class="boss-hp-bar">
+            <div class="boss-hp-fill" style="width:${bPct}%"></div>
           </div>
         </div>
       `;
@@ -638,12 +665,14 @@ export class GameUI {
         ? ` · <span style="color:${p1.loadout.synergyColor}">${p1.loadout.synergyName.split(' ')[0]}</span>`
         : '';
       meta.innerHTML = `
-        <span style="display:inline-flex;align-items:center;gap:4px;color:${pal.light}">
-          ${elemIco(p1.elementId, 11)} ${p1.loadout.weaponName} +${p1.loadout.weaponUpgrade}${synTag} · ${uiIco('power', 11)} ${this.store.getBuildPower()}
-        </span>
-        <div class="wave-pips">
-          <span>${this.engine.mode === 'gem_mine' ? 'GEODOS' : w === 4 ? 'CHEFE' : `ONDA ${w}/3`}</span>
-          ${this.engine.mode === 'farm' ? pips : ''}
+        <div class="pve-meta-line">
+          <span class="pve-meta-left" style="color:${activeMap.theme.accentHex}">
+            ${elemIco(p1.elementId, 11)} ${p1.loadout.weaponName} +${p1.loadout.weaponUpgrade}${synTag} · ${uiIco('power', 10)} ${this.store.getBuildPower()}
+          </span>
+          <div class="wave-pips">
+            <span>${this.engine.mode === 'gem_mine' ? 'GEODOS' : `SALA ${w}/4`}</span>
+            ${this.engine.mode === 'farm' ? pips : ''}
+          </div>
         </div>
       `;
     }
@@ -656,17 +685,20 @@ export class GameUI {
     const body = document.getElementById('drawer-body')!;
 
     if (this.openDrawer === 'status') {
-      titleEl.innerHTML = `${uiIco('profile', 14)} PERFIL & PODER DE BATALHA`;
+      titleEl.innerHTML = `${uiIco('profile', 14)} PERFIL, CLASSES & SKINS`;
       this.renderStatusDrawer(body);
     } else if (this.openDrawer === 'build') {
-      titleEl.innerHTML = `${uiIco('tab_build', 14)} ARSENAL, ALMAS & FORJA (+12)`;
+      const subTitle =
+        this.buildSubTab === 'gems'
+          ? `${uiIco('tab_gems', 14)} BUILD · GEMAS & FUSÃO`
+          : this.buildSubTab === 'skills'
+          ? `${uiIco('tab_skills', 14)} BUILD · ÁRVORE DE SKILLS`
+          : `${uiIco('tab_build', 14)} BUILD · EQUIPAMENTOS & FORJA`;
+      titleEl.innerHTML = subTitle;
       this.renderBuildDrawer(body);
-    } else if (this.openDrawer === 'gems') {
-      titleEl.innerHTML = `${uiIco('tab_gems', 14)} GEMAS, FUSÃO & MINA`;
-      this.renderGemsDrawer(body);
-    } else if (this.openDrawer === 'skills') {
-      titleEl.innerHTML = `${uiIco('tab_skills', 14)} ÁRVORE DE TALENTOS`;
-      this.renderSkillsDrawer(body);
+    } else if (this.openDrawer === 'map') {
+      titleEl.innerHTML = `${uiIco('tab_map', 14)} MAPA DAS MASMORRAS`;
+      this.renderMapDrawer(body);
     } else if (this.openDrawer === 'shop') {
       titleEl.innerHTML = `${uiIco('tab_shop', 14)} MERCADOR & BAÚS`;
       this.renderShopDrawer(body);
@@ -1133,7 +1165,8 @@ export class GameUI {
     body.querySelectorAll<HTMLButtonElement>('[data-jump-gems]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.audio.playClick();
-        this.toggleDrawer('gems');
+        this.buildSubTab = 'gems';
+        this.toggleDrawer('build');
       });
     });
 
@@ -1148,9 +1181,47 @@ export class GameUI {
     });
   }
 
-  // --- GAVETA 2: BUILD (6 SLOTS: ARMA, GRIMÓRIO, ARMADURA, ANEL, AMULETO, ALMA) ---
+  // --- GAVETA 2: BUILD UNIFICADA (EQUIPAMENTOS · GEMAS · SKILLS DENTRO DA BUILD!) ---
+
+  private buildSubTabsHtml(): string {
+    const badges = this.store.getBadgeState();
+    const specFree = this.store.getUnspentActiveSkillSpecCount();
+    const tabBadge = (n: number) => (n > 0 ? `<span class="red-badge-num" style="top:-4px;right:-3px">${n > 9 ? '9+' : n}</span>` : '');
+    return `
+      <div class="subtabs-3 build-subtabs">
+        <button class="df-btn small ${this.buildSubTab === 'equip' ? 'gold' : ''}" data-build-sub="equip">
+          ${uiIco('tab_build', 12)} EQUIP ${tabBadge(badges.build)}
+        </button>
+        <button class="df-btn small ${this.buildSubTab === 'gems' ? 'gold' : ''}" data-build-sub="gems">
+          ${uiIco('tab_gems', 12)} GEMAS ${tabBadge(badges.gems)}
+        </button>
+        <button class="df-btn small ${this.buildSubTab === 'skills' ? 'gold' : ''}" data-build-sub="skills">
+          ${uiIco('tab_skills', 12)} SKILLS ${tabBadge(badges.skills + (specFree > 0 ? 1 : 0))}
+        </button>
+      </div>
+    `;
+  }
+
+  private bindBuildSubTabs(body: HTMLElement): void {
+    body.querySelectorAll<HTMLButtonElement>('[data-build-sub]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.buildSubTab = b.dataset.buildSub as 'equip' | 'gems' | 'skills';
+        this.audio.playClick();
+        this.renderDrawer();
+      });
+    });
+  }
 
   private renderBuildDrawer(body: HTMLElement): void {
+    if (this.buildSubTab === 'gems') {
+      this.renderGemsDrawer(body);
+      return;
+    }
+    if (this.buildSubTab === 'skills') {
+      this.renderSkillsDrawer(body);
+      return;
+    }
+
     const eq = this.store.data.equipped;
     const badges = this.store.getBadgeState();
     const cls = this.store.data.heroClass;
@@ -1184,6 +1255,7 @@ export class GameUI {
       : `<div class="df-frame inspector"><div class="inspector-desc">${emptyHint}</div></div>`;
 
     body.innerHTML = `
+      ${this.buildSubTabsHtml()}
       <div class="slots-6">
         ${slots
           .map((s) => {
@@ -1235,6 +1307,8 @@ export class GameUI {
           .join('')}
       </div>
     `;
+
+    this.bindBuildSubTabs(body);
 
     body.querySelectorAll<HTMLButtonElement>('[data-b-slot]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -1436,6 +1510,7 @@ export class GameUI {
       .join('');
 
     body.innerHTML = `
+      ${this.buildSubTabsHtml()}
       <div class="drawer-hint">Toque em uma gema abaixo para encaixar na arma; toque no slot acima para remover.</div>
 
       <div class="df-frame row-card">
@@ -1475,6 +1550,7 @@ export class GameUI {
       <div class="card-grid-2">${gemsGridHtml || '<div class="row-sub">Nenhuma gema ainda.</div>'}</div>
     `;
 
+    this.bindBuildSubTabs(body);
     this.store.unseenGemUids.clear();
 
     body.querySelector('#btn-start-mine')?.addEventListener('click', () => {
@@ -1524,10 +1600,29 @@ export class GameUI {
     });
   }
 
-  // --- GAVETA 4: REFERÊNCIA #1 (ÁRVORE DE TALENTOS EM 3 ESPECIALIZAÇÕES + RESET + SETAS METÁLICAS) ---
+  // --- GAVETA 4: ÁRVORES POR SKILL ATIVA + TALENTOS GERAIS ---
 
   private renderSkillsDrawer(body: HTMLElement): void {
     const sp = this.store.data.skillPoints;
+    const specFree = this.store.getUnspentActiveSkillSpecCount();
+    const modeSwitchHtml = `
+      <div class="skills-mode-switch">
+        <button class="df-btn small ${this.skillsViewMode === 'per_skill' ? 'gold' : ''}" data-skills-mode="per_skill">
+          ${specFree > 0 ? `<span class="red-dot"></span>` : ''}
+          ${uiIco('sp', 11)} ÁRVORE POR SKILL [1·2·3]
+        </button>
+        <button class="df-btn small ${this.skillsViewMode === 'general' ? 'gold' : ''}" data-skills-mode="general">
+          ${sp > 0 ? `<span class="red-dot"></span>` : ''}
+          ${uiIco('tab_skills', 11)} TALENTOS GERAIS
+        </button>
+      </div>
+    `;
+
+    if (this.skillsViewMode === 'per_skill') {
+      this.renderPerSkillTreeView(body, modeSwitchHtml);
+      return;
+    }
+
     const gold = this.store.data.gold;
     const selected = getSkillNode(this.selectedSkillId);
     const selLvl = this.store.data.skills[selected.id] ?? 0;
@@ -1560,18 +1655,19 @@ export class GameUI {
       key: 'destruction' | 'arcane' | 'bastion';
       title: string;
       colCls: string;
-      nodes: [SkillId, SkillId, SkillId];
+      nodes: [SkillId, SkillId, SkillId, SkillId];
     }[] = [
-      { key: 'destruction', title: 'Fúria', colCls: 'col-destruction', nodes: ['power', 'crit_mastery', 'multishot'] },
-      { key: 'arcane', title: 'Arcano', colCls: 'col-arcane', nodes: ['attack_speed', 'ult_fury', 'arcane_surge'] },
-      { key: 'bastion', title: 'Bastião', colCls: 'col-bastion', nodes: ['vitality', 'gold_harvest', 'chest_hunter'] },
+      { key: 'destruction', title: 'Fúria', colCls: 'col-destruction', nodes: ['power', 'weapon_reach', 'crit_mastery', 'multishot'] },
+      { key: 'arcane', title: 'Arcano', colCls: 'col-arcane', nodes: ['attack_speed', 'cdr_mastery', 'skill_power', 'arcane_surge'] },
+      { key: 'bastion', title: 'Bastião', colCls: 'col-bastion', nodes: ['vitality', 'parry_guard', 'gold_harvest', 'chest_hunter'] },
     ];
 
     const columnsHtml = branches
       .map((b) => {
         const spent = this.store.getBranchPointsSpent(b.key);
-        const arrow1Lit = this.store.isSkillUnlocked(b.nodes[1]);
-        const arrow2Lit = this.store.isSkillUnlocked(b.nodes[2]);
+        const a1 = this.store.isSkillUnlocked(b.nodes[1]);
+        const a2 = this.store.isSkillUnlocked(b.nodes[2]);
+        const a3 = this.store.isSkillUnlocked(b.nodes[3]);
         return `
           <div class="talent-col ${b.colCls}">
             <div class="talent-col-head">
@@ -1581,12 +1677,14 @@ export class GameUI {
               </div>
               <button class="talent-reset-btn" data-reset-branch="${b.key}" ${spent === 0 ? 'disabled' : ''}>Reset</button>
             </div>
-            <div class="talent-col-body">
+            <div class="talent-col-body compact-4">
               ${renderTalentButton(b.nodes[0])}
-              <div class="talent-arrow ${arrow1Lit ? 'lit' : ''}"></div>
+              <div class="talent-arrow ${a1 ? 'lit' : ''}"></div>
               ${renderTalentButton(b.nodes[1])}
-              <div class="talent-arrow ${arrow2Lit ? 'lit' : ''}"></div>
+              <div class="talent-arrow ${a2 ? 'lit' : ''}"></div>
               ${renderTalentButton(b.nodes[2])}
+              <div class="talent-arrow ${a3 ? 'lit' : ''}"></div>
+              ${renderTalentButton(b.nodes[3])}
             </div>
           </div>
         `;
@@ -1598,13 +1696,18 @@ export class GameUI {
         ? `<span style="color:#d94646">Bloqueado — Requer ${getSkillNode(selected.requires.id).shortName} Nv.${selected.requires.minLevel}</span>`
         : selected.descPerLevel;
 
+    const cdrPct = Math.round((this.store.data.skills.cdr_mastery ?? 0) * 6);
+    const reachPct = Math.round((this.store.data.skills.weapon_reach ?? 0) * 5);
+
     body.innerHTML = `
+      ${this.buildSubTabsHtml()}
+      ${modeSwitchHtml}
       <div class="df-frame talent-apex-bar">
         <div class="talent-apex-left">
           ${renderTalentButton('root_awaken', false)}
           <div>
             <div class="df-serif" style="font-size:9px;color:#f0cf85;font-weight:700">Despertar Rúnico (Raiz)</div>
-            <div style="font-size:7px;color:#9e9384">Ouro e Baús PvE desbloqueiam no ramo Bastião</div>
+            <div style="font-size:6.5px;color:#9e9384">CDR: -${cdrPct}% · Alcance: +${reachPct}% · Ouro/Baús no Bastião</div>
           </div>
         </div>
         <div style="text-align:right">
@@ -1642,6 +1745,9 @@ export class GameUI {
       </div>
     `;
 
+    this.bindBuildSubTabs(body);
+    this.bindSkillsModeSwitch(body);
+
     body.querySelectorAll<HTMLButtonElement>('[data-pick-skill]').forEach((b) => {
       b.addEventListener('click', () => {
         this.selectedSkillId = b.dataset.pickSkill as SkillId;
@@ -1669,6 +1775,335 @@ export class GameUI {
         this.audio.playHeal();
       }
       this.showToast(res.msg);
+    });
+  }
+
+  private bindSkillsModeSwitch(body: HTMLElement): void {
+    body.querySelectorAll<HTMLButtonElement>('[data-skills-mode]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.skillsViewMode = b.dataset.skillsMode as 'per_skill' | 'general';
+        this.audio.playClick();
+        this.renderDrawer();
+      });
+    });
+  }
+
+  private renderPerSkillTreeView(body: HTMLElement, modeSwitchHtml: string): void {
+    const skills = this.engine.getActiveSkills();
+    const budget = this.store.getSkillUpgradeBudget();
+    const slotIdx = Math.min(skills.length - 1, this.selectedActiveSkillSlot) as 0 | 1 | 2;
+    const activeSk = skills[slotIdx];
+    const alloc = this.store.getSkillUpgradeAlloc(activeSk.id);
+    const spent = getSkillPointsSpent(alloc);
+    const remaining = Math.max(0, budget - spent);
+    const mod = computeSkillModifiers(alloc);
+
+    const selNode = getSkillUpgradeNode(this.selectedSkillUpgradeNode);
+    const selRank = alloc[selNode.id] ?? 0;
+    const selUnlocked = isSkillUpgradeNodeUnlocked(selNode.id, alloc);
+    const selMaxed = selRank >= selNode.maxRank;
+    const canUpgrade = selUnlocked && !selMaxed && remaining > 0;
+
+    const slotsHtml = skills
+      .map((sk, idx) => {
+        const skSpent = getSkillPointsSpent(this.store.getSkillUpgradeAlloc(sk.id));
+        const hasFree = skSpent < budget;
+        const isSel = idx === slotIdx;
+        return `
+          <button class="df-frame skill-spec-slot ${isSel ? 'selected' : ''}" data-pick-active-slot="${idx}">
+            ${hasFree ? `<span class="red-dot"></span>` : ''}
+            <span class="skill-spec-key">${idx + 1}</span>
+            <div class="skill-spec-ico">${activeSkillIco(sk.id, 24)}</div>
+            <div class="skill-spec-name">${sk.shortName}</div>
+            <div class="skill-spec-meta">
+              <span style="color:#b8aa95">${sk.cooldown.toFixed(1)}s</span>
+              <span class="skill-spec-pts ${hasFree ? 'free' : ''}">${skSpent}/${budget}</span>
+            </div>
+          </button>
+        `;
+      })
+      .join('');
+
+    const renderSpecNode = (nodeId: SkillUpgradeNodeId) => {
+      const def = getSkillUpgradeNode(nodeId);
+      const rank = alloc[nodeId] ?? 0;
+      const unlocked = isSkillUpgradeNodeUnlocked(nodeId, alloc);
+      const isSel = nodeId === selNode.id;
+      const canPointUp = unlocked && rank < def.maxRank && remaining > 0;
+      const stateCls = !unlocked ? 'locked' : rank > 0 ? 'invested' : 'avail';
+      return `
+        <div class="skill-spec-node-wrap">
+          <button
+            class="talent-node skill-spec-node ${stateCls} ${isSel ? 'selected' : ''}"
+            style="--spec-col:${def.color}"
+            data-pick-spec-node="${nodeId}"
+            title="${def.name}"
+          >
+            ${canPointUp ? `<span class="red-dot"></span>` : ''}
+            ${talentIco(def.iconKey, 30)}
+            <span class="talent-rank-badge">${rank}/${def.maxRank}</span>
+          </button>
+          <span class="talent-node-lbl">${def.shortName}</span>
+        </div>
+      `;
+    };
+
+    const leftUnlocked1 = isSkillUpgradeNodeUnlocked('rapid_cast', alloc);
+    const leftUnlocked2 = isSkillUpgradeNodeUnlocked('multicast', alloc);
+    const leftUnlocked3 = isSkillUpgradeNodeUnlocked('double_cast', alloc);
+    const rightUnlocked1 = isSkillUpgradeNodeUnlocked('colossal', alloc);
+    const rightUnlocked2 = isSkillUpgradeNodeUnlocked('ricochet', alloc);
+    const rightUnlocked3 = isSkillUpgradeNodeUnlocked('overcharge', alloc);
+
+    const cdDeltaColor = mod.cooldownMult < 0.99 ? '#7cf0a8' : mod.cooldownMult > 1.01 ? '#f2a866' : '#e6d6b8';
+    const powerPct = Math.round(mod.powerMult * 100);
+    const sizePct = Math.round(mod.sizeMult * 100);
+
+    const reqOrDesc =
+      !selUnlocked && selNode.requires
+        ? `<span style="color:#df5757">Bloqueado — Requer ${getSkillUpgradeNode(selNode.requires.id).shortName} Nv.${selNode.requires.minRank}</span>`
+        : selNode.descForKind(activeSk.kind);
+
+    body.innerHTML = `
+      ${this.buildSubTabsHtml()}
+      ${modeSwitchHtml}
+
+      <div class="skill-spec-slots">${slotsHtml}</div>
+
+      <div class="df-frame skill-spec-header">
+        <div class="skill-spec-head-top">
+          <div style="display:flex;align-items:center;gap:7px">
+            ${activeSkillIco(activeSk.id, 24)}
+            <div>
+              <div class="df-serif" style="font-size:10px;color:#f4dfb0;font-weight:700">[${slotIdx + 1}] ${activeSk.name}</div>
+              <div style="font-size:6.5px;color:#9e9384">${activeSk.description}</div>
+            </div>
+          </div>
+          <button class="talent-reset-btn" id="btn-reset-active-skill" ${spent === 0 ? 'disabled' : ''}>Reset</button>
+        </div>
+
+        <div class="skill-spec-chips">
+          <span class="spec-chip" style="color:${cdDeltaColor}">CD ${activeSk.cooldown.toFixed(1)}s</span>
+          <span class="spec-chip">Poder ${powerPct}%</span>
+          <span class="spec-chip ${mod.sizeMult > 1 ? 'lit-fire' : ''}">Área ${sizePct}%</span>
+          <span class="spec-chip ${mod.extraCount > 0 ? 'lit-gold' : ''}">Extra +${mod.extraCount}</span>
+          <span class="spec-chip ${mod.extraBounces > 0 ? 'lit-ice' : ''}">Ricoc. +${mod.extraBounces}</span>
+          ${mod.hasEchoCast ? `<span class="spec-chip lit-emerald">Eco 2x</span>` : ''}
+          ${mod.hasOvercharge ? `<span class="spec-chip lit-void">Sobrecarga</span>` : ''}
+        </div>
+      </div>
+
+      <div class="df-frame skill-spec-tree-board">
+        <div class="skill-spec-tree-meta">
+          <span>Pontos nesta Skill: <strong style="color:${remaining > 0 ? '#7cf0a8' : '#dfbe82'}">${spent}/${budget}</strong></span>
+          <span style="color:#8f8474">Teto sobe a cada 2 Níveis (máx. 8)</span>
+        </div>
+
+        <div class="skill-spec-root-row">
+          ${renderSpecNode('focus')}
+        </div>
+
+        <div class="skill-spec-fork">
+          <div class="fork-arm left ${leftUnlocked1 ? 'lit' : ''}"></div>
+          <div class="fork-arm right ${rightUnlocked1 ? 'lit' : ''}"></div>
+        </div>
+
+        <div class="skill-spec-branches">
+          <div class="skill-spec-branch branch-tempo">
+            <div class="skill-spec-branch-title">CADÊNCIA & MÚLTIPLOS</div>
+            ${renderSpecNode('rapid_cast')}
+            <div class="talent-arrow ${leftUnlocked2 ? 'lit' : ''}"></div>
+            ${renderSpecNode('multicast')}
+            <div class="talent-arrow ${leftUnlocked3 ? 'lit' : ''}"></div>
+            ${renderSpecNode('double_cast')}
+          </div>
+
+          <div class="skill-spec-branch branch-impact">
+            <div class="skill-spec-branch-title">COLOSSAL & IMPACTO</div>
+            ${renderSpecNode('colossal')}
+            <div class="talent-arrow ${rightUnlocked2 ? 'lit' : ''}"></div>
+            ${renderSpecNode('ricochet')}
+            <div class="talent-arrow ${rightUnlocked3 ? 'lit' : ''}"></div>
+            ${renderSpecNode('overcharge')}
+          </div>
+        </div>
+      </div>
+
+      <div class="df-frame inspector" style="border-color:${selNode.color}">
+        <div class="inspector-top">
+          <span class="df-serif" style="color:${selNode.color};display:inline-flex;align-items:center;gap:6px">
+            ${talentIco(selNode.iconKey, 18)} ${selNode.name}
+          </span>
+          <span style="color:#e8cfa0">Nv. ${selRank} / ${selNode.maxRank}</span>
+        </div>
+        <div class="inspector-desc">${reqOrDesc}</div>
+        ${
+          selNode.tradeoffText
+            ? `<div class="skill-spec-tradeoff">${selNode.tradeoffText}</div>`
+            : ''
+        }
+        <button class="df-btn ${canUpgrade ? 'emerald attn-btn' : 'gold'}" id="btn-upgrade-active-spec" ${!canUpgrade ? 'disabled' : ''}>
+          ${canUpgrade ? `<span class="red-dot"></span>` : ''}
+          ${
+            selMaxed
+              ? 'ESPECIALIZAÇÃO MÁXIMA'
+              : !selUnlocked
+              ? `${uiIco('lock', 12)} BLOQUEADO`
+              : remaining <= 0
+              ? `LIMITE DA SKILL (${budget}/${budget}) · SUBA DE NÍVEL`
+              : `${uiIco('sp', 12)} EVOLUIR ${selNode.shortName.toUpperCase()} (${remaining} LIVRE${remaining > 1 ? 'S' : ''})`
+          }
+        </button>
+      </div>
+    `;
+
+    this.bindBuildSubTabs(body);
+    this.bindSkillsModeSwitch(body);
+
+    body.querySelectorAll<HTMLButtonElement>('[data-pick-active-slot]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.selectedActiveSkillSlot = Number(b.dataset.pickActiveSlot) as 0 | 1 | 2;
+        this.audio.playClick();
+        this.renderDrawer();
+      });
+    });
+
+    body.querySelectorAll<HTMLButtonElement>('[data-pick-spec-node]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.selectedSkillUpgradeNode = b.dataset.pickSpecNode as SkillUpgradeNodeId;
+        this.audio.playClick();
+        this.renderDrawer();
+      });
+    });
+
+    body.querySelector('#btn-reset-active-skill')?.addEventListener('click', () => {
+      const res = this.store.resetActiveSkillTree(activeSk.id);
+      if (res.ok) {
+        this.engine.syncLiveBuild();
+        this.renderSkillHotbar();
+        this.audio.playClick();
+      }
+      this.showToast(res.msg);
+    });
+
+    body.querySelector('#btn-upgrade-active-spec')?.addEventListener('click', () => {
+      const res = this.store.upgradeActiveSkillNode(activeSk.id, this.selectedSkillUpgradeNode);
+      if (res.ok) {
+        this.engine.syncLiveBuild();
+        this.renderSkillHotbar();
+        this.audio.playHeal();
+      }
+      this.showToast(res.msg);
+    });
+  }
+
+  // --- GAVETA 3: MAPA INTERATIVO DAS MASMORRAS PVE (6 BIOMAS + MINA CRISTALINA) ---
+
+  private renderMapDrawer(body: HTMLElement): void {
+    const activeMap = this.store.getActiveMap();
+    const selMap = getDungeonMap(this.selectedMapId);
+    const unlocked = this.store.isMapUnlocked(selMap.id);
+    const isCurrent = activeMap.id === selMap.id && this.engine.mode === 'farm';
+    const d = this.store.data;
+
+    const pathsSvg = DUNGEON_MAPS.slice(0, -1)
+      .map((m, idx) => {
+        const next = DUNGEON_MAPS[idx + 1];
+        const lit = this.store.isMapUnlocked(next.id);
+        return `<line x1="${m.mapX}%" y1="${m.mapY}%" x2="${next.mapX}%" y2="${next.mapY}%" stroke="${lit ? '#c9a66b' : '#423830'}" stroke-width="${lit ? 2.2 : 1.5}" stroke-dasharray="${lit ? '0' : '4 4'}" />`;
+      })
+      .join('');
+
+    const nodesHtml = DUNGEON_MAPS.map((m) => {
+      const ok = this.store.isMapUnlocked(m.id);
+      const isCur = activeMap.id === m.id && this.engine.mode === 'farm';
+      const isSel = selMap.id === m.id;
+      return `
+        <button
+          class="map-node ${ok ? 'unlocked' : 'locked'} ${isCur ? 'active-here' : ''} ${isSel ? 'selected' : ''}"
+          style="left:${m.mapX}%;top:${m.mapY}%;--node-col:${m.theme.accentHex}"
+          data-pick-map="${m.id}"
+          title="${m.name}"
+        >
+          <span class="map-node-orb">${ok ? elemIco(m.dominantElement, 16) : uiIco('lock', 14)}</span>
+          <span class="map-node-lbl">${m.shortName}</span>
+          <span class="map-node-flr">A${m.unlockFloor}+</span>
+        </button>
+      `;
+    }).join('');
+
+    const mobTags = selMap.mobPool
+      .map((k) => `<span class="map-mob-chip">${k.toUpperCase()}</span>`)
+      .join('');
+
+    body.innerHTML = `
+      <div class="df-frame map-board">
+        <svg class="map-paths-svg" viewBox="0 0 100 100" preserveAspectRatio="none">${pathsSvg}</svg>
+        ${nodesHtml}
+        <button class="map-mine-pill" id="btn-map-mine" title="Entrar na Mina Cristalina (20s)">
+          ${uiIco('pickaxe', 13)} MINA DE GEMAS
+        </button>
+      </div>
+
+      <div class="df-frame inspector" style="border-color:${selMap.theme.accentHex}">
+        <div class="inspector-top">
+          <span class="df-serif" style="color:${selMap.theme.accentHex};display:inline-flex;align-items:center;gap:5px">
+            ${elemIco(selMap.dominantElement, 16)} ${selMap.name}
+          </span>
+          <span class="bp-chip" style="border-color:${selMap.theme.accentHex};color:${selMap.theme.accentHex}">
+            ${unlocked ? selMap.bonusLabel : `BLOQ. A${selMap.unlockFloor}`}
+          </span>
+        </div>
+        <div class="inspector-desc">
+          ${selMap.subtitle}<br/>
+          <strong style="color:#dfbe82">Chefe:</strong> ${selMap.bossName} (${selMap.bossRace}) · <strong>Andar Atual:</strong> ${d.floor} (Máx ${d.maxFloor})
+        </div>
+        <div class="map-mob-row">${mobTags}</div>
+        <div class="inspector-btns" style="margin-top:4px">
+          <button class="df-btn small" id="btn-map-floor-prev" ${d.floor <= 1 ? 'disabled' : ''}>- ANDAR</button>
+          <button class="df-btn small" id="btn-map-floor-next" ${d.floor >= d.maxFloor ? 'disabled' : ''}>+ ANDAR</button>
+          <button class="df-btn small ${isCurrent ? '' : unlocked ? 'gold' : ''}" id="btn-map-travel" ${!unlocked || isCurrent ? 'disabled' : ''}>
+            ${isCurrent ? 'VOCÊ ESTÁ AQUI' : unlocked ? `${uiIco('tab_map', 12)} VIAJAR` : `${uiIco('lock', 11)} ANDAR ${selMap.unlockFloor}`}
+          </button>
+        </div>
+      </div>
+    `;
+
+    body.querySelectorAll<HTMLButtonElement>('[data-pick-map]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.selectedMapId = b.dataset.pickMap as DungeonMapId;
+        this.audio.playClick();
+        this.renderDrawer();
+      });
+    });
+
+    body.querySelector('#btn-map-travel')?.addEventListener('click', () => {
+      const res = this.store.setActiveMap(selMap.id);
+      if (res.ok) {
+        this.engine.travelToActiveMap();
+        this.audio.playUltimate();
+        this.toggleDrawer(null);
+      }
+      this.showToast(res.msg);
+    });
+
+    body.querySelector('#btn-map-floor-prev')?.addEventListener('click', () => {
+      this.store.setFloor(this.store.data.floor - 1);
+      this.engine.startInfiniteFarm();
+      this.audio.playClick();
+    });
+
+    body.querySelector('#btn-map-floor-next')?.addEventListener('click', () => {
+      this.store.setFloor(this.store.data.floor + 1);
+      this.engine.startInfiniteFarm();
+      this.audio.playClick();
+    });
+
+    body.querySelector('#btn-map-mine')?.addEventListener('click', () => {
+      this.audio.playUltimate();
+      this.engine.startGemMine();
+      this.toggleDrawer(null);
+      this.syncTopHud();
     });
   }
 
@@ -1835,6 +2270,7 @@ export class GameUI {
           <span style="font-size:8px;color:#9e9384">Rodada ${t.currentRound}/${COLISEUM_ROUNDS}</span>
         </div>
         <div class="inspector-desc">
+          Classe Rival: <strong style="color:${opp.loadout.synergyColor ?? oppEl.palette.light}">${getHeroClass(opp.loadout.heroClass ?? 'conjurador').name}</strong> · Sinergia: <strong style="color:${opp.loadout.synergyColor ?? '#dfbe82'}">${opp.loadout.synergyName ?? 'Ressonância'}</strong> (usa as mesmas 3 Skills!)<br/>
           Escala com sua Build (<strong style="color:${pEl.palette.light}">${pLoadout.weaponName} +${pLoadout.weaponUpgrade}</strong>).<br/>
           Prêmio da Rodada: <strong style="color:#56c473">${uiIco('xp', 10)} +${estXp} XP</strong> · <strong style="color:#dfbe82">${uiIco('gold', 10)} +${estGold}</strong><br/>
           <span style="color:#dfbe82">${itemIco({ slot: 'soul', soulTier: t.difficulty }, 12)} Ao vencer o Boss Final (R5): <strong>ALMA LENDÁRIA TIER ${roman}</strong> + Reseta na Dificuldade ${t.difficulty + 1}!</span>
@@ -2130,9 +2566,43 @@ export class GameUI {
         });
       }
 
-      overlay.querySelector('#col-next')?.addEventListener('click', () => {
+      let autoNextTimer: number | null = null;
+      const clearAutoNext = () => {
+        if (autoNextTimer !== null) {
+          window.clearInterval(autoNextTimer);
+          autoNextTimer = null;
+        }
+      };
+
+      const startNextRound = () => {
+        clearAutoNext();
         overlay.remove();
         this.engine.startColiseumTournament();
+        this.syncTopHud();
+      };
+
+      overlay.querySelector('#col-next')?.addEventListener('click', startNextRound);
+
+      // Avança automaticamente para a próxima rodada do Coliseu (Rodadas 1..4) após 2.5s!
+      if (!soul) {
+        let secs = 3;
+        const nextBtn = overlay.querySelector<HTMLButtonElement>('#col-next');
+        const roundLbl = `RODADA ${this.store.data.tournament.currentRound}/5`;
+        if (nextBtn) nextBtn.textContent = `${roundLbl} (${secs}s)`;
+        autoNextTimer = window.setInterval(() => {
+          secs -= 1;
+          if (secs <= 0) {
+            startNextRound();
+          } else if (nextBtn) {
+            nextBtn.textContent = `${roundLbl} (${secs}s)`;
+          }
+        }, 1000);
+      }
+
+      overlay.querySelector('#col-farm')?.addEventListener('click', () => {
+        clearAutoNext();
+        overlay.remove();
+        this.engine.startInfiniteFarm();
         this.syncTopHud();
       });
     } else {
@@ -2155,13 +2625,12 @@ export class GameUI {
         this.engine.startColiseumTournament();
         this.syncTopHud();
       });
+      overlay.querySelector('#col-farm')?.addEventListener('click', () => {
+        overlay.remove();
+        this.engine.startInfiniteFarm();
+        this.syncTopHud();
+      });
     }
-
-    overlay.querySelector('#col-farm')?.addEventListener('click', () => {
-      overlay.remove();
-      this.engine.startInfiniteFarm();
-      this.syncTopHud();
-    });
 
     this.shell.appendChild(overlay);
   }

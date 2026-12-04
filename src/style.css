@@ -2032,3 +2032,700 @@ body {
 .bracket-node.boss-round {
   border-color: #c75454;
 }
+
+
+/* =====================================================================
+ * GOTHIC FILIGREE HUD OVERHAUL (REFERÊNCIA MEDALHÃO + BARRAS + HOTBAR + MAPA)
+ * ===================================================================== */
+
+.top-hud.gothic-hud {
+  background: linear-gradient(180deg, #161415 0%, #0e0c0d 100%);
+  border-bottom: 1px solid #352c24;
+  padding: 7px 10px 6px;
+  gap: 6px;
+}
+
+/* Medalhão circular metálico de Nível */
+.lvl-medallion {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  position: relative;
+  cursor: pointer;
+  border: 2px solid #9c8257;
+  background: radial-gradient(circle at 38% 30%, #4d4233 0%, #241e18 58%, #120f0d 100%);
+  box-shadow:
+    inset 0 0 0 2px #141110,
+    inset 0 0 0 3px rgba(232, 207, 160, 0.35),
+    0 0 10px rgba(0, 0, 0, 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.lvl-medallion-num {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 20px;
+  font-weight: 800;
+  color: #f4e2b8;
+  text-shadow: 0 2px 3px #090707;
+  line-height: 1;
+  margin-top: -3px;
+}
+
+.lvl-medallion-tag {
+  position: absolute;
+  bottom: -6px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: linear-gradient(180deg, #211c17 0%, #100d0b 100%);
+  border: 1px solid #7d6644;
+  color: #dfc48e;
+  font-family: 'Cinzel', serif;
+  font-size: 6.5px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+/* 3 Barras cônicas góticas com borda bronze e ponta afiada */
+.gothic-bars {
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.gothic-bars .tbar-track {
+  height: 7px;
+  background: #131112;
+  border: 1px solid #6b583d;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.85), 0 0 0 1px #090808;
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%);
+}
+
+.gothic-bars .tbar-track.w-hp {
+  width: 100%;
+}
+
+.gothic-bars .tbar-track.w-mana {
+  width: 86%;
+}
+
+.gothic-bars .tbar-track.w-xp {
+  width: 74%;
+}
+
+.gothic-bars .tbar-fill.hp {
+  background: linear-gradient(180deg, #d4464e 0%, #992229 100%);
+}
+
+.gothic-bars .tbar-fill.mana {
+  background: linear-gradient(180deg, #4b94d9 0%, #1f538c 100%);
+}
+
+.gothic-bars .tbar-fill.xp {
+  background: linear-gradient(180deg, #4bbd73 0%, #1f6b3a 100%);
+}
+
+/* Lado direito do topo: título serif limpo + barra de moedas e ferramentas */
+.stage-title-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 11px;
+  font-weight: 700;
+  color: #e6cf9c;
+  letter-spacing: 1px;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+.stage-title-btn:hover {
+  color: #fff2cc;
+}
+
+.gothic-tools {
+  gap: 5px;
+}
+
+.res-chip {
+  font-family: 'Cinzel', serif;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px;
+  color: #ebd4a0;
+}
+
+.res-chip.gem {
+  color: #7cc8f7;
+}
+
+.gothic-tool {
+  font-family: 'Cinzel', serif;
+  font-size: 9px;
+  font-weight: 700;
+  background: linear-gradient(180deg, #27221e 0%, #151210 100%);
+  color: #e6cf9c;
+  border: 1px solid #6b583d;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gothic-tool.exit {
+  border-color: #a83232;
+}
+
+/* Faixa centralizada de Chefe / Coliseu com barra carmesim com pontas em losango */
+.hud-meta-strip.gothic-meta {
+  display: block;
+  padding-top: 2px;
+}
+
+.boss-hud-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 12px 2px;
+}
+
+.boss-hud-name {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 10px;
+  font-weight: 700;
+  color: #ebd6ab;
+  letter-spacing: 0.9px;
+  text-shadow: 0 1px 3px #000000;
+}
+
+.boss-hp-bar {
+  width: 92%;
+  height: 8px;
+  background: #140f10;
+  border: 1px solid #755b42;
+  position: relative;
+  clip-path: polygon(5px 0, calc(100% - 5px) 0, 100% 50%, calc(100% - 5px) 100%, 5px 100%, 0 50%);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.boss-hp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #871c22 0%, #d4373f 65%, #f57a62 100%);
+  transition: width 0.12s linear;
+}
+
+.pve-meta-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 8px;
+  color: var(--df-muted);
+}
+
+.pve-meta-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* === SKILL HOTBAR GÓTICA (FIEL À REFERÊNCIA) === */
+.skill-hotbar.gothic-hotbar {
+  background: linear-gradient(180deg, #100e0f 0%, #151213 100%);
+  border-top: 1px solid #2b241e;
+  padding: 6px 12px 5px;
+  gap: 10px;
+}
+
+.gothic-hotbar .active-skill-btn,
+.gothic-hotbar .auto-cast-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 2px;
+  border: 1.5px solid #6b583e;
+  background: radial-gradient(circle at 50% 40%, #1f1b1a 0%, #0f0d0d 100%);
+  box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.85), 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+.gothic-hotbar .active-skill-btn.ready {
+  border-color: #c9ab72;
+  box-shadow: inset 0 0 8px rgba(232, 207, 160, 0.14), 0 0 8px rgba(201, 171, 114, 0.18);
+}
+
+.gothic-hotbar .auto-cast-btn.on {
+  border-color: #56c473;
+  box-shadow: inset 0 0 10px rgba(86, 196, 115, 0.22), 0 0 10px rgba(86, 196, 115, 0.3);
+}
+
+.gothic-hotbar .skill-cd-big {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 18px;
+  font-weight: 700;
+  color: #f2e4c4;
+  text-shadow: 0 2px 4px #000000;
+}
+
+.gothic-hotbar .skill-keybind {
+  font-family: 'Cinzel', serif;
+  font-size: 10px;
+  font-weight: 700;
+  bottom: -6px;
+  background: #120f10;
+  padding: 0 4px;
+  border-radius: 2px;
+}
+
+.gothic-hotbar .skill-slot-lbl {
+  font-family: 'Cinzel', serif;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  margin-top: 3px;
+}
+
+/* === DOCK INFERIOR GÓTICO REDUZIDO (5 ABAS) === */
+.bottom-dock.gothic-dock {
+  grid-template-columns: repeat(5, 1fr);
+  background: linear-gradient(180deg, #161313 0%, #0d0b0c 100%);
+  border-top: 1px solid #4d3f2f;
+  padding: 4px 6px 6px;
+  gap: 3px;
+}
+
+.gothic-dock .dock-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-right-color: rgba(125, 102, 68, 0.18);
+  padding: 5px 2px 4px;
+  font-size: 8px;
+  color: #9e917d;
+  letter-spacing: 0.6px;
+  transition: color 0.15s ease;
+}
+
+.gothic-dock .dock-btn:last-child {
+  border-right-color: transparent;
+}
+
+.gothic-dock .dock-btn.active {
+  color: #f4dfb0;
+  background: linear-gradient(180deg, rgba(201, 166, 107, 0.16) 0%, rgba(16, 13, 12, 0.2) 100%);
+  border-top: 2px solid #e6c67e;
+  box-shadow: inset 0 6px 12px -6px rgba(240, 207, 133, 0.45);
+}
+
+/* === SUB-ABAS UNIFICADAS DENTRO DE BUILD (EQUIP · GEMAS · SKILLS) === */
+.subtabs-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+.build-subtabs .df-btn {
+  position: relative;
+  overflow: visible;
+}
+
+/* Árvore de Talentos expandida (4 nós por ramo) */
+.talent-col-body.compact-4 {
+  gap: 3px;
+  padding: 6px 2px;
+}
+
+.talent-col-body.compact-4 .talent-node {
+  width: 38px;
+  height: 38px;
+}
+
+.talent-col-body.compact-4 .talent-arrow {
+  height: 10px;
+}
+
+/* === MAPA INTERATIVO DAS MASMORRAS PVE === */
+.map-board {
+  position: relative;
+  width: 100%;
+  height: 206px;
+  background:
+    radial-gradient(circle at 22% 75%, rgba(92, 168, 74, 0.16) 0%, transparent 32%),
+    radial-gradient(circle at 50% 62%, rgba(91, 200, 240, 0.16) 0%, transparent 30%),
+    radial-gradient(circle at 80% 54%, rgba(232, 93, 60, 0.18) 0%, transparent 30%),
+    radial-gradient(circle at 28% 42%, rgba(123, 224, 92, 0.15) 0%, transparent 28%),
+    radial-gradient(circle at 64% 32%, rgba(240, 199, 98, 0.18) 0%, transparent 30%),
+    radial-gradient(circle at 46% 16%, rgba(196, 117, 255, 0.2) 0%, transparent 32%),
+    linear-gradient(180deg, #17131a 0%, #141210 55%, #121512 100%);
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.map-paths-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.map-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  z-index: 2;
+}
+
+.map-node-orb {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #2e2926 0%, #121010 100%);
+  border: 2px solid var(--node-col, #8a7352);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+}
+
+.map-node.locked .map-node-orb {
+  border-color: #4a4038;
+  filter: grayscale(0.8);
+  opacity: 0.65;
+}
+
+.map-node.selected .map-node-orb {
+  box-shadow: 0 0 0 2px #fff2cc, 0 0 12px var(--node-col, #dfbe82);
+  transform: scale(1.1);
+}
+
+.map-node.active-here .map-node-orb {
+  box-shadow: 0 0 0 2px #56c473, 0 0 12px #56c473;
+}
+
+.map-node-lbl {
+  font-family: 'Cinzel', serif;
+  font-size: 7px;
+  font-weight: 700;
+  color: #efe0bf;
+  background: rgba(12, 10, 10, 0.85);
+  padding: 0 4px;
+  border: 1px solid #3d3328;
+  white-space: nowrap;
+}
+
+.map-node-flr {
+  font-size: 6px;
+  color: #a89984;
+}
+
+.map-mine-pill {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  z-index: 4;
+  background: linear-gradient(180deg, #1b3652 0%, #0f1d2e 100%);
+  border: 1px solid #5bc8f0;
+  color: #c9f4ff;
+  font-family: 'Cinzel', serif;
+  font-size: 7.5px;
+  font-weight: 700;
+  padding: 4px 7px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+}
+
+.map-mob-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.map-mob-chip {
+  font-size: 6.5px;
+  color: #d6cbb8;
+  background: #171413;
+  border: 1px solid #42372c;
+  padding: 1px 5px;
+}
+
+/* === ÁRVORE DE ESPECIALIZAÇÃO POR SKILL ATIVA [1·2·3] === */
+.skills-mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+.skills-mode-switch .df-btn {
+  position: relative;
+  overflow: visible;
+  font-size: 7.5px;
+}
+
+.skill-spec-slots {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+.skill-spec-slot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 4px 5px;
+  cursor: pointer;
+  background: linear-gradient(180deg, #211c1a 0%, #131010 100%);
+  border: 1px solid #4f4131;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.skill-spec-slot.selected {
+  border-color: #f0cf85;
+  box-shadow: 0 0 0 1px rgba(240, 207, 133, 0.45), inset 0 0 14px rgba(201, 166, 107, 0.2);
+  background: linear-gradient(180deg, #2b231b 0%, #161210 100%);
+}
+
+.skill-spec-key {
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  font-family: 'Cinzel', serif;
+  font-size: 7px;
+  font-weight: 700;
+  color: #dfbe82;
+  background: #0d0b0c;
+  border: 1px solid #5c4b37;
+  padding: 0 3px;
+  line-height: 1.3;
+}
+
+.skill-spec-ico {
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.skill-spec-name {
+  font-family: 'Cinzel', serif;
+  font-size: 7.5px;
+  font-weight: 700;
+  color: #f2e2c2;
+  text-align: center;
+  line-height: 1.1;
+}
+
+.skill-spec-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 6.5px;
+}
+
+.skill-spec-pts {
+  color: #c8ab78;
+  background: #100e0e;
+  border: 1px solid #423628;
+  padding: 0 4px;
+}
+
+.skill-spec-pts.free {
+  color: #7cf0a8;
+  border-color: #2f7d4c;
+}
+
+.skill-spec-header {
+  padding: 7px 8px;
+  margin-bottom: 6px;
+}
+
+.skill-spec-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.skill-spec-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.spec-chip {
+  font-size: 6.5px;
+  color: #e2d5bd;
+  background: #121010;
+  border: 1px solid #453a2e;
+  padding: 1px 5px;
+}
+
+.spec-chip.lit-fire {
+  color: #ff9c6e;
+  border-color: #8f3d23;
+  background: #22130f;
+}
+
+.spec-chip.lit-gold {
+  color: #ffe285;
+  border-color: #8c6e26;
+  background: #231c0e;
+}
+
+.spec-chip.lit-ice {
+  color: #7cdfff;
+  border-color: #2c6d8c;
+  background: #0f1d26;
+}
+
+.spec-chip.lit-emerald {
+  color: #7cf0a8;
+  border-color: #2a7848;
+  background: #0e2217;
+}
+
+.spec-chip.lit-void {
+  color: #dfb0ff;
+  border-color: #6d3a94;
+  background: #1d1126;
+}
+
+.skill-spec-tree-board {
+  padding: 7px 8px 8px;
+  margin-bottom: 6px;
+  background:
+    radial-gradient(circle at 50% 10%, rgba(223, 190, 130, 0.09) 0%, transparent 45%),
+    linear-gradient(180deg, #1a1615 0%, #110f10 100%);
+}
+
+.skill-spec-tree-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 6.8px;
+  color: #c2b6a2;
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(125, 102, 68, 0.25);
+}
+
+.skill-spec-root-row {
+  display: flex;
+  justify-content: center;
+}
+
+.skill-spec-node-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.skill-spec-node {
+  width: 38px;
+  height: 38px;
+}
+
+.skill-spec-node.invested {
+  border-color: var(--spec-col, #dfbe82);
+  box-shadow: 0 0 8px rgba(223, 190, 130, 0.35);
+}
+
+.skill-spec-fork {
+  position: relative;
+  height: 14px;
+  width: 56%;
+  margin: 2px auto 3px;
+  display: flex;
+}
+
+.skill-spec-fork .fork-arm {
+  flex: 1;
+  border-top: 2px solid #3c342b;
+  position: relative;
+}
+
+.skill-spec-fork .fork-arm.left {
+  border-left: 2px solid #3c342b;
+}
+
+.skill-spec-fork .fork-arm.right {
+  border-right: 2px solid #3c342b;
+}
+
+.skill-spec-fork .fork-arm.lit {
+  border-color: #d6b26e;
+}
+
+.skill-spec-branches {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.skill-spec-branch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 4px 6px;
+  border: 1px solid #332c25;
+  background: rgba(14, 12, 13, 0.55);
+}
+
+.skill-spec-branch.branch-tempo {
+  border-top: 2px solid #59bce6;
+}
+
+.skill-spec-branch.branch-impact {
+  border-top: 2px solid #e67647;
+}
+
+.skill-spec-branch-title {
+  font-family: 'Cinzel', serif;
+  font-size: 6.5px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: #d9c8a9;
+  margin-bottom: 2px;
+  text-align: center;
+}
+
+.skill-spec-branch .talent-arrow {
+  height: 9px;
+}
+
+.skill-spec-tradeoff {
+  font-size: 6.8px;
+  color: #e6ad63;
+  margin: -2px 0 6px;
+  line-height: 1.3;
+}

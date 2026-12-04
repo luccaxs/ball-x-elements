@@ -15,8 +15,27 @@ import {
   WeaponArchetype,
 } from './types';
 import { getHeroClass, getHeroSkin } from './ClassSkinData';
+import {
+  DUNGEON_MAPS,
+  DungeonMapDef,
+  DungeonMapId,
+  getDungeonMap,
+  getRecommendedMapForFloor,
+} from './DungeonMapData';
 import { ELEMENT_LIST, getElement } from './ElementData';
-import { ElementSynergyDef, resolveClassSynergy } from './ElementSynergy';
+import { ElementSynergyDef, resolveClassSynergy, resolveElementSynergy } from './ElementSynergy';
+import {
+  buildColiseumSkillUpgrades,
+  ComputedSkillModifiers,
+  computeSkillModifiers,
+  getMaxSkillUpgradeBudget,
+  getSkillPointsSpent,
+  getSkillUpgradeNode,
+  isSkillUpgradeNodeUnlocked,
+  SkillUpgradeAllocation,
+  SkillUpgradeNodeId,
+} from './SkillUpgradeTree';
+import { getWeaponActiveSkills } from './WeaponSkills';
 import {
   createColiseumSoul,
   createGem,
@@ -42,7 +61,7 @@ export const GEM_CRAFT_COST = 35;
 export const COLISEUM_ROUNDS = 5;
 
 export function getXpForNextLevel(level: number): number {
-  return Math.round(75 + (level - 1) * 50 + (level - 1) * (level - 1) * 12);
+  return Math.round(115 + (level - 1) * 75 + (level - 1) * (level - 1) * 24);
 }
 
 function rollTournamentBracket(): ElementId[] {
@@ -116,6 +135,7 @@ export class ProgressStore {
       skillPoints: 2,
       floor: 1,
       maxFloor: 1,
+      activeMapId: 'floresta_sombria',
       totalKills: 0,
       autoCastSkills: false,
       tournament: {
@@ -137,15 +157,20 @@ export class ProgressStore {
       skills: {
         root_awaken: 1,
         power: 0,
+        weapon_reach: 0,
         crit_mastery: 0,
         multishot: 0,
         attack_speed: 0,
+        cdr_mastery: 0,
+        skill_power: 0,
         ult_fury: 0,
         arcane_surge: 0,
         vitality: 0,
+        parry_guard: 0,
         gold_harvest: 0, // Mobs NÃO dão ouro até investir aqui!
         chest_hunter: 0,
       },
+      skillUpgrades: {},
       shopOffers: generateWeaponShopOffers(1),
     };
   }
@@ -171,6 +196,29 @@ export class ProgressStore {
       }
       if (!parsed.playerName) {
         parsed.playerName = 'Conjurador';
+      }
+      if (!parsed.activeMapId) {
+        parsed.activeMapId = 'floresta_sombria';
+      }
+      parsed.skills = {
+        root_awaken: 1,
+        power: 0,
+        weapon_reach: 0,
+        crit_mastery: 0,
+        multishot: 0,
+        attack_speed: 0,
+        cdr_mastery: 0,
+        skill_power: 0,
+        ult_fury: 0,
+        arcane_surge: 0,
+        vitality: 0,
+        parry_guard: 0,
+        gold_harvest: 0,
+        chest_hunter: 0,
+        ...((parsed.skills as Partial<Record<SkillId, number>>) ?? {}),
+      };
+      if (!parsed.skillUpgrades || typeof parsed.skillUpgrades !== 'object') {
+        parsed.skillUpgrades = {};
       }
       if (!parsed.heroClass) {
         parsed.heroClass = 'conjurador';
@@ -531,18 +579,18 @@ export class ProgressStore {
 
   public getBranchPointsSpent(branch: 'destruction' | 'arcane' | 'bastion'): number {
     const map: Record<'destruction' | 'arcane' | 'bastion', SkillId[]> = {
-      destruction: ['power', 'crit_mastery', 'multishot'],
-      arcane: ['attack_speed', 'ult_fury', 'arcane_surge'],
-      bastion: ['vitality', 'gold_harvest', 'chest_hunter'],
+      destruction: ['power', 'weapon_reach', 'crit_mastery', 'multishot'],
+      arcane: ['attack_speed', 'cdr_mastery', 'skill_power', 'ult_fury', 'arcane_surge'],
+      bastion: ['vitality', 'parry_guard', 'gold_harvest', 'chest_hunter'],
     };
     return map[branch].reduce((acc, id) => acc + (this.data.skills[id] ?? 0), 0);
   }
 
   public resetSkillBranch(branch: 'destruction' | 'arcane' | 'bastion'): { ok: boolean; refundedPts: number; msg: string } {
     const map: Record<'destruction' | 'arcane' | 'bastion', SkillId[]> = {
-      destruction: ['power', 'crit_mastery', 'multishot'],
-      arcane: ['attack_speed', 'ult_fury', 'arcane_surge'],
-      bastion: ['vitality', 'gold_harvest', 'chest_hunter'],
+      destruction: ['power', 'weapon_reach', 'crit_mastery', 'multishot'],
+      arcane: ['attack_speed', 'cdr_mastery', 'skill_power', 'ult_fury', 'arcane_surge'],
+      bastion: ['vitality', 'parry_guard', 'gold_harvest', 'chest_hunter'],
     };
     let refundedPts = 0;
     let refundedGold = 0;
@@ -565,6 +613,75 @@ export class ProgressStore {
     this.emit();
     const extras = refundedGold > 0 ? ` e +${refundedGold} Ouro` : '';
     return { ok: true, refundedPts, msg: `Ramo resetado: +${refundedPts} Ponto(s)${extras}!` };
+  }
+
+  // === ÁRVORE DE ESPECIALIZAÇÃO POR SKILL ATIVA ===
+
+  public getSkillUpgradeBudget(): number {
+    return getMaxSkillUpgradeBudget(this.data.heroLevel, this.data.skills.skill_power ?? 0);
+  }
+
+  public getSkillUpgradeAlloc(skillId: string): SkillUpgradeAllocation {
+    return (this.data.skillUpgrades?.[skillId] as SkillUpgradeAllocation | undefined) ?? {};
+  }
+
+  public getSkillModifiers(skillId: string): ComputedSkillModifiers {
+    return computeSkillModifiers(this.getSkillUpgradeAlloc(skillId));
+  }
+
+  public upgradeActiveSkillNode(skillId: string, nodeId: SkillUpgradeNodeId): { ok: boolean; msg: string } {
+    if (!this.data.skillUpgrades) this.data.skillUpgrades = {};
+    const alloc: SkillUpgradeAllocation = { ...this.getSkillUpgradeAlloc(skillId) };
+    const def = getSkillUpgradeNode(nodeId);
+    const budget = this.getSkillUpgradeBudget();
+    const spent = getSkillPointsSpent(alloc);
+
+    if (spent >= budget) {
+      return { ok: false, msg: `Limite atingido (${spent}/${budget} pts nesta skill)! Suba de Nível ou resete.` };
+    }
+    if (!isSkillUpgradeNodeUnlocked(nodeId, alloc)) {
+      const req = getSkillUpgradeNode(def.requires!.id);
+      return { ok: false, msg: `Requer ${req.shortName} Nv.${def.requires!.minRank}!` };
+    }
+    const cur = alloc[nodeId] ?? 0;
+    if (cur >= def.maxRank) {
+      return { ok: false, msg: `${def.name} já está no nível máximo!` };
+    }
+
+    alloc[nodeId] = cur + 1;
+    this.data.skillUpgrades[skillId] = alloc;
+    this.emit();
+    return { ok: true, msg: `${def.name} Nv.${cur + 1}/${def.maxRank}!` };
+  }
+
+  public resetActiveSkillTree(skillId: string): { ok: boolean; msg: string } {
+    const spent = getSkillPointsSpent(this.getSkillUpgradeAlloc(skillId));
+    if (spent <= 0) return { ok: false, msg: 'Nenhum ponto investido nesta skill.' };
+    if (!this.data.skillUpgrades) this.data.skillUpgrades = {};
+    this.data.skillUpgrades[skillId] = {};
+    this.emit();
+    return { ok: true, msg: `Árvore da skill resetada (+${spent} pts liberados)!` };
+  }
+
+  public getUnspentActiveSkillSpecCount(): number {
+    const l = this.computePlayerLoadout();
+    const active = getWeaponActiveSkills(
+      l.elementId,
+      l.archetype,
+      l.grimoireElement,
+      l.heroClass ?? this.data.heroClass,
+      l.offhandKind,
+      l.skillCooldownMult ?? 1,
+      l.skillUpgrades as Record<string, SkillUpgradeAllocation> | undefined
+    );
+    const budget = this.getSkillUpgradeBudget();
+    let count = 0;
+    for (const sk of active) {
+      if (getSkillPointsSpent(this.getSkillUpgradeAlloc(sk.id)) < budget) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   // === LOJA & BAÚS ===
@@ -601,29 +718,53 @@ export class ProgressStore {
     return { ok: true, item, msg: `Baú aberto: ${item.name}!` };
   }
 
-  // === ECONOMIA PVE: SEM XP E OURO/BAÚS CONTROLADOS PELA ÁRVORE DE HABILIDADES ===
+  // === SISTEMA DE MAPAS & MASMORRAS PVE ===
+
+  public getActiveMap(): DungeonMapDef {
+    return getDungeonMap(this.data.activeMapId as DungeonMapId | undefined);
+  }
+
+  public isMapUnlocked(id: DungeonMapId): boolean {
+    const m = getDungeonMap(id);
+    return this.data.maxFloor >= m.unlockFloor;
+  }
+
+  public setActiveMap(id: DungeonMapId): { ok: boolean; msg: string } {
+    const m = getDungeonMap(id);
+    if (!this.isMapUnlocked(id)) {
+      return { ok: false, msg: `Desbloqueia no Andar ${m.unlockFloor}!` };
+    }
+    this.data.activeMapId = id;
+    if (this.data.floor < m.unlockFloor) {
+      this.data.floor = m.unlockFloor;
+    }
+    this.emit();
+    return { ok: true, msg: `Viajou para ${m.name}!` };
+  }
+
+  // === ECONOMIA PVE: SEM XP E OURO/BAÚS CONTROLADOS PELA ÁRVORE DE HABILIDADES + BÔNUS DO MAPA ===
 
   public recordPveMobKill(
     goldBase: number,
     isBoss: boolean
   ): { goldEarned: number; chestDropped: { category: ChestCategory; item: OwnedItem } | null } {
     this.data.totalKills += 1;
+    const activeMap = this.getActiveMap();
 
     // 1. Ouro: mobs NÃO dão ouro se 'gold_harvest' === 0!
     const goldLvl = this.data.skills.gold_harvest ?? 0;
     let goldEarned = 0;
     if (goldLvl > 0) {
-      // Escala progressiva controlada pela árvore
-      goldEarned = Math.max(1, Math.round(goldBase * (0.35 + goldLvl * 0.25)));
+      goldEarned = Math.max(1, Math.round(goldBase * (0.35 + goldLvl * 0.25) * activeMap.goldMult));
       this.data.gold += goldEarned;
     }
 
     // 2. Drop de Baús (Chefes têm chance pequena base; Mobs só dropam baú se upar 'chest_hunter'!)
     const hunterLvl = this.data.skills.chest_hunter ?? 0;
     const chestChance = isBoss
-      ? Math.min(0.85, 0.25 + hunterLvl * 0.09)
+      ? Math.min(0.88, 0.25 + hunterLvl * 0.09 + activeMap.chestBonus)
       : hunterLvl > 0
-      ? Math.min(0.18, 0.025 + hunterLvl * 0.02)
+      ? Math.min(0.22, 0.025 + hunterLvl * 0.02 + activeMap.chestBonus * 0.35)
       : 0;
 
     let chestDropped: { category: ChestCategory; item: OwnedItem } | null = null;
@@ -653,18 +794,42 @@ export class ProgressStore {
     return g;
   }
 
-  public advanceInfiniteFloor(): { newFloor: number; droppedGem: OwnedGem | null } {
+  public advanceInfiniteFloor(): {
+    newFloor: number;
+    droppedGem: OwnedGem | null;
+    unlockedMap: DungeonMapDef | null;
+  } {
     this.data.floor += 1;
     if (this.data.floor > this.data.maxFloor) {
       this.data.maxFloor = this.data.floor;
     }
-    const droppedGem = Math.random() < 0.45 ? rollRandomGem(this.data.floor) : null;
+
+    // Avança automaticamente para o próximo bioma/masmorra ao atingir seu andar de desbloqueio!
+    let unlockedMap: DungeonMapDef | null = null;
+    const nextBiome = DUNGEON_MAPS.find((m) => m.unlockFloor === this.data.floor);
+    if (nextBiome && this.data.activeMapId !== nextBiome.id) {
+      this.data.activeMapId = nextBiome.id;
+      unlockedMap = nextBiome;
+    }
+
+    const droppedGem = Math.random() < 0.42 ? rollRandomGem(this.data.floor) : null;
     if (droppedGem) {
       this.data.gems.unshift(droppedGem);
       this.unseenGemUids.add(droppedGem.uid);
     }
     this.emit();
-    return { newFloor: this.data.floor, droppedGem };
+    return { newFloor: this.data.floor, droppedGem, unlockedMap };
+  }
+
+  public stepBackFloorOnDefeat(): { newFloor: number; steppedBack: boolean } {
+    if (this.data.floor <= 1) return { newFloor: 1, steppedBack: false };
+    this.data.floor -= 1;
+    const curMap = this.getActiveMap();
+    if (this.data.floor < curMap.unlockFloor) {
+      this.data.activeMapId = getRecommendedMapForFloor(this.data.floor).id;
+    }
+    this.emit();
+    return { newFloor: this.data.floor, steppedBack: true };
   }
 
   public setFloor(targetFloor: number): void {
@@ -770,8 +935,8 @@ export class ProgressStore {
     const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][diff - 1] ?? `${diff}`;
     const name = `${roundNames[round - 1]} ${roman}`;
 
-    // Fator de desafio adaptativo: Rodada 1 começa ~0.78x do poder da build e sobe até ~1.18x no Boss + bônus de dificuldade!
-    const roundMult = (0.76 + (round - 1) * 0.1 + (isBoss ? 0.08 : 0)) * (1 + (diff - 1) * 0.16);
+    // Fator de desafio mais rigoroso no Coliseu (progressão tática real!)
+    const roundMult = (0.82 + (round - 1) * 0.09 + (isBoss ? 0.12 : 0)) * (1 + (diff - 1) * 0.18);
     const coliseumKits: {
       heroClass: HeroClassId;
       archetype: WeaponArchetype;
@@ -788,11 +953,38 @@ export class ProgressStore {
         ? { heroClass: 'guerreiro' as HeroClassId, archetype: 'espada' as WeaponArchetype, offhandKind: 'espada_sec' as OffhandKind }
         : { heroClass: 'conjurador' as HeroClassId, archetype: 'cetro' as WeaponArchetype, offhandKind: 'grimorio' as OffhandKind }
       : coliseumKits[(round + diff - 2) % coliseumKits.length];
+    // Segundo elemento (Grimório) para sinergias reais no Coliseu!
+    const allEls = ELEMENT_LIST.map((e) => e.id);
+    const grimEl = allEls[(allEls.indexOf(elem) + round + diff) % allEls.length];
+    const conjSyn = kit.heroClass === 'conjurador' ? resolveElementSynergy(elem, grimEl) : null;
+    const synNameMap: Record<OffhandKind, string> = {
+      grimorio: conjSyn?.name ?? 'Ressonância Arcana',
+      escudo: 'Guardião da Égide',
+      espada_sec: 'Fúria das Duas Lâminas',
+      aljava: 'Rajada Infinita',
+      luneta: 'Atirador de Elite',
+      adaga_sec: 'Lâminas Gêmeas',
+      veneno: 'Ceifador Tóxico',
+    };
     // Armas dos oponentes do Coliseu crescem conforme a dificuldade e a rodada!
     const weaponScale = Number(
-      Math.min(1.62, 1.0 + (diff - 1) * 0.12 + (round - 1) * 0.06 + (isBoss ? 0.14 : 0)).toFixed(2)
+      Math.min(1.58, 1.0 + (diff - 1) * 0.1 + (round - 1) * 0.05 + (isBoss ? 0.12 : 0)).toFixed(2)
     );
     const elPal = getElement(elem).palette;
+    const offPal = getElement(grimEl).palette;
+
+    const oppBaseSkills = getWeaponActiveSkills(
+      elem,
+      kit.archetype,
+      grimEl,
+      kit.heroClass,
+      kit.offhandKind,
+      1.0
+    );
+    const oppSkillUpgrades: Record<string, SkillUpgradeAllocation> = {};
+    oppBaseSkills.forEach((sk, idx) => {
+      oppSkillUpgrades[sk.id] = buildColiseumSkillUpgrades(diff, round + idx);
+    });
 
     return {
       name,
@@ -800,23 +992,32 @@ export class ProgressStore {
       loadout: {
         heroClass: kit.heroClass,
         elementId: elem,
+        grimoireElement: grimEl,
         offhandKind: kit.offhandKind,
         weaponColor: elPal.light,
-        offhandColor: elPal.highlight,
+        offhandColor: offPal.light,
+        synergyId: conjSyn?.id,
+        synergyName: synNameMap[kit.offhandKind],
+        synergyColor: conjSyn?.color ?? elPal.light,
+        synergySecondaryColor: conjSyn?.secondaryColor ?? offPal.light,
         archetype: kit.archetype,
         weaponName: isBoss ? `Relíquia do Lorde ${roman}` : `Arma de Torneio ${roman}`,
         weaponRarity: isBoss ? 'lendario' : round >= 3 ? 'epico' : 'raro',
         weaponUpgrade: Math.min(12, diff + round - 1),
         weaponScale,
-        bonusHp: Math.round(Math.max(10, p.bonusHp * roundMult) + (isBoss ? 55 * diff : 0)),
-        bonusShield: Math.round(Math.max(8, p.bonusShield * roundMult) + (isBoss ? 25 * diff : 0)),
-        damageMult: Number(Math.max(0.8, p.damageMult * (roundMult * 0.92)).toFixed(2)),
-        castSpeedMult: Number(Math.min(2.1, Math.max(0.85, p.castSpeedMult * (0.82 + round * 0.05))).toFixed(2)),
-        moveSpeedMult: Number(Math.min(1.4, 0.96 + round * 0.03).toFixed(2)),
-        ultChargeMult: Number(Math.min(1.9, 0.92 + round * 0.08).toFixed(2)),
-        lifesteal: isBoss ? 0.08 : 0,
+        skillCooldownMult: Number(Math.max(0.78, 1.04 - (diff - 1) * 0.04 - (isBoss ? 0.05 : 0)).toFixed(2)),
+        skillPowerMult: Number((0.88 + (round - 1) * 0.04 + (diff - 1) * 0.05).toFixed(2)),
+        parryGuardLevel: isBoss ? Math.min(3, diff) : 0,
+        skillUpgrades: oppSkillUpgrades,
+        bonusHp: Math.round(Math.max(15, p.bonusHp * roundMult) + (isBoss ? 64 * diff : 12 * round)),
+        bonusShield: Math.round(Math.max(10, p.bonusShield * roundMult) + (isBoss ? 28 * diff : 0)),
+        damageMult: Number(Math.max(0.86, p.damageMult * (roundMult * 0.96)).toFixed(2)),
+        castSpeedMult: Number(Math.min(2.05, Math.max(0.85, p.castSpeedMult * (0.82 + round * 0.045))).toFixed(2)),
+        moveSpeedMult: Number(Math.min(1.38, 0.96 + round * 0.03).toFixed(2)),
+        ultChargeMult: Number(Math.min(1.85, 0.92 + round * 0.07).toFixed(2)),
+        lifesteal: isBoss ? 0.06 : 0,
         extraProjectiles: isBoss && diff >= 2 ? 1 : 0,
-        critChance: Math.min(0.3, 0.04 + round * 0.02 + diff * 0.02),
+        critChance: Math.min(0.28, 0.04 + round * 0.02 + diff * 0.02),
         mobGoldLevel: 0,
         chestHunterLevel: 0,
       },
@@ -850,6 +1051,7 @@ export class ProgressStore {
       (sk.root_awaken ?? 0) * 0.06 +
       (sk.power ?? 0) * 0.08 +
       (sk.crit_mastery ?? 0) * 0.04 +
+      (cls.id !== 'conjurador' ? (sk.multishot ?? 0) * 0.12 : 0) +
       (synergy?.bonusDamageMult ?? 0);
     let castSpeedMult =
       1.0 +
@@ -911,6 +1113,11 @@ export class ProgressStore {
       weaponName: weapon.name,
       weaponRarity: weapon.rarity,
       weaponUpgrade: weapon.upgrade,
+      weaponScale: Number((1.0 + (sk.weapon_reach ?? 0) * 0.05).toFixed(2)),
+      skillCooldownMult: Number(Math.max(0.65, 1.0 - (sk.cdr_mastery ?? 0) * 0.06).toFixed(2)),
+      skillPowerMult: Number((1.0 + (sk.skill_power ?? 0) * 0.1).toFixed(2)),
+      parryGuardLevel: sk.parry_guard ?? 0,
+      skillUpgrades: this.data.skillUpgrades ?? {},
       bonusHp,
       bonusShield,
       damageMult: Number(damageMult.toFixed(2)),
