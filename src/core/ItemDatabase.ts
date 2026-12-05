@@ -424,7 +424,7 @@ export function formatGemBonus(gem: OwnedGem): string {
   if (s.castSpeedMult) parts.push(`+${Math.round(s.castSpeedMult * 100)}% Cast`);
   if (s.bonusHp) parts.push(`+${s.bonusHp} HP`);
   if (s.bonusShield) parts.push(`+${s.bonusShield} Esc`);
-  if (s.critChance) parts.push(`+${Math.round(s.critChance * 100)}% Crit`);
+  if (s.critChance) parts.push(`+${Math.round(s.critChance * 100)}% Ch. Crít.`);
   if (s.lifesteal) parts.push(`+${Math.round(s.lifesteal * 100)}% Dreno`);
   if (s.ultChargeMult) parts.push(`+${Math.round(s.ultChargeMult * 100)}% Ult`);
   return parts.join(' ');
@@ -573,8 +573,8 @@ export const SKILL_TREE: SkillNodeConfig[] = [
   },
   {
     id: 'crit_mastery',
-    name: 'Selo Crítico',
-    shortName: 'Crítico',
+    name: 'Chance Crítica',
+    shortName: 'Ch. Crít.',
     icon: 'crit_mastery',
     branch: 'destruction',
     requires: { id: 'weapon_reach', minLevel: 1 },
@@ -583,7 +583,7 @@ export const SKILL_TREE: SkillNodeConfig[] = [
     maxLevel: 10,
     baseCost: 90,
     costStep: 52,
-    descPerLevel: '+4% Chance Crítica & +4% Dano',
+    descPerLevel: '+4% Chance Crítica · +10% Dano Crítico · +4% Dano',
     color: '#df4b4b',
   },
   {
@@ -751,7 +751,37 @@ export function getSkillCost(node: SkillNodeConfig, currentLevel: number): numbe
   return Math.round(node.baseCost + currentLevel * node.costStep);
 }
 
-// === UPGRADE +12 ===
+// === UPGRADE +12 (COM REQUISITO EQUILIBRADO DE NÍVEL DO HERÓI) ===
+
+export const UPGRADE_REQUIRED_HERO_LEVEL: readonly number[] = [
+  0,  // +0
+  1,  // +1
+  1,  // +2
+  3,  // +3
+  5,  // +4
+  7,  // +5
+  9,  // +6
+  11, // +7
+  13, // +8
+  15, // +9
+  17, // +10
+  19, // +11
+  20, // +12
+];
+
+export function getRequiredHeroLevelForUpgrade(targetUpgrade: number): number {
+  const idx = Math.max(1, Math.min(MAX_WEAPON_UPGRADE, targetUpgrade));
+  return UPGRADE_REQUIRED_HERO_LEVEL[idx] ?? 20;
+}
+
+export function getMaxUpgradeForHeroLevel(heroLevel: number, rebornCount = 0): number {
+  if (rebornCount > 0) return MAX_WEAPON_UPGRADE;
+  let maxCap = 0;
+  for (let u = 1; u <= MAX_WEAPON_UPGRADE; u++) {
+    if (heroLevel >= UPGRADE_REQUIRED_HERO_LEVEL[u]) maxCap = u;
+  }
+  return maxCap;
+}
 
 export function getEffectiveItemStats(item: OwnedItem): ItemStatBonuses {
   // Almas lendárias já vêm escaladas pela Dificuldade do Coliseu (mas também podem ser reforçadas até +12!)

@@ -46,6 +46,10 @@ export interface SpellProjectileParams {
   knockback?: number;
   isUltimate?: boolean;
   visualScale?: number;
+  forceCrit?: boolean;
+  bonusCritChance?: number;
+  aoeBlastRadius?: number;
+  shieldShredMult?: number;
 }
 
 export class SpellProjectile {
@@ -73,6 +77,10 @@ export class SpellProjectile {
   public knockback: number;
   public isUltimate: boolean;
   public visualScale: number;
+  public forceCrit: boolean;
+  public bonusCritChance: number;
+  public aoeBlastRadius: number;
+  public shieldShredMult: number;
 
   public age = 0;
   public angle: number;
@@ -103,6 +111,10 @@ export class SpellProjectile {
     this.knockback = p.knockback ?? 75;
     this.isUltimate = p.isUltimate ?? false;
     this.visualScale = p.visualScale ?? 1.0;
+    this.forceCrit = p.forceCrit ?? false;
+    this.bonusCritChance = p.bonusCritChance ?? 0;
+    this.aoeBlastRadius = p.aoeBlastRadius ?? 0;
+    this.shieldShredMult = p.shieldShredMult ?? 1.0;
     this.angle = Math.atan2(p.vy, p.vx);
   }
 }

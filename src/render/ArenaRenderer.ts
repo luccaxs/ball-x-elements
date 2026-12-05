@@ -16,13 +16,12 @@ import {
   blitRotated,
   drawImpactSprite,
   drawWeaponOnBody,
-  getHeroWeaponSprite,
   getMobWeaponSprite,
   getOrbitSprite,
   getProjectileSprite,
   getSynergyProjectileSprite,
-  HeroWeaponSpriteKind,
 } from './SpriteAtlas';
+import { getWeaponIconSprite } from './PixelIcons';
 
 /**
  * Renderizador 16-bit de Fantasia Elemental com 3 ambientes vivos:
@@ -64,7 +63,11 @@ export class ArenaRenderer {
     for (const mob of engine.mobs) {
       this.drawMob(ctx, mob);
     }
-    this.drawCaster(ctx, engine.p1, false);
+    if (engine.respawnTimer <= 0) {
+      this.drawCaster(ctx, engine.p1, false);
+    } else if (engine.deathAnimTimer > 0) {
+      this.drawHeroDeathFX(ctx, engine);
+    }
     if (engine.p2) this.drawCaster(ctx, engine.p2, engine.coliseumIsBoss);
 
     this.drawOrbitBlades(ctx, engine);
@@ -79,6 +82,45 @@ export class ArenaRenderer {
     this.drawFloatingNumbers(ctx, engine);
     this.drawBanner(ctx, engine);
 
+    ctx.restore();
+  }
+
+  private drawHeroDeathFX(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
+    const progress = 1 - Math.max(0, engine.deathAnimTimer / Math.max(0.1, engine.deathAnimMax)); // 0 -> 1
+    const ix = Math.round(engine.deathX);
+    const iy = Math.round(engine.deathY);
+
+    ctx.save();
+    // Vinheta carmesim dramática estilo Souls-like pulsando nas bordas da arena
+    const vigAlpha = Math.max(0, (1 - progress) * 0.32);
+    ctx.fillStyle = `rgba(145, 16, 26, ${vigAlpha.toFixed(3)})`;
+    ctx.fillRect(BOUNDS.left, BOUNDS.top, BOUNDS.right - BOUNDS.left, BOUNDS.bottom - BOUNDS.top);
+
+    // 8 estilhaços metálicos e chamas saindo da esfera destruída
+    const shardDist = 6 + progress * 44;
+    const shardAlpha = Math.max(0, 1 - progress * 1.15);
+    if (shardAlpha > 0) {
+      ctx.globalAlpha = shardAlpha;
+      for (let i = 0; i < 8; i++) {
+        const a = (Math.PI * 2 * i) / 8 + progress * 1.4;
+        const sx = Math.round(ix + Math.cos(a) * shardDist);
+        const sy = Math.round(iy + Math.sin(a) * shardDist);
+        px(ctx, sx - 2, sy - 2, 4, 4, '#0b090a');
+        px(ctx, sx - 1, sy - 1, 2, 2, i % 2 === 0 ? '#e43b44' : '#ffe07d');
+      }
+      // Anel de choque carmesim expandindo
+      drawPixelCircleOutline(ctx, ix, iy, Math.round(10 + progress * 42), '#e43b44', false);
+      drawPixelCircleOutline(ctx, ix, iy, Math.round(6 + progress * 26), '#ffe07d', true, progress * 6);
+    }
+
+    // Alma espectral subindo suavemente do local da queda
+    const spiritY = Math.round(iy - progress * 36);
+    const spiritAlpha = Math.sin(progress * Math.PI) * 0.85;
+    if (spiritAlpha > 0.04) {
+      ctx.globalAlpha = spiritAlpha;
+      drawPixelDisc(ctx, ix, spiritY, 5, '#ffe07d', '#5c141c');
+      px(ctx, ix - 1, spiritY - 1, 2, 2, '#ffffff');
+    }
     ctx.restore();
   }
 
@@ -860,6 +902,29 @@ export class ArenaRenderer {
       ctx.restore();
     };
 
+    const drawIconWeapon = (
+      spr: ReturnType<typeof getWeaponIconSprite>,
+      ang: number,
+      distFromCenter: number,
+      drawScale: number,
+      rotateWithAim = true
+    ) => {
+      const wx = ball.x + Math.cos(ang) * distFromCenter;
+      const wy = ball.y + Math.sin(ang) * distFromCenter;
+      const rot = rotateWithAim ? ang + spr.orientRad : 0;
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(Math.round(wx), Math.round(wy));
+      if (rot !== 0) ctx.rotate(rot);
+      if (tier >= 2) {
+        ctx.shadowColor = wCol;
+        ctx.shadowBlur = 4;
+      }
+      ctx.scale(drawScale, drawScale);
+      ctx.drawImage(spr.canvas, -8, -8);
+      ctx.restore();
+    };
+
     // === 1. GUERREIRO (ESPADA, ESPADA GRANDE, SABRE, MACHADO, CLAVA, ALABARDA) ===
     if (cls === 'guerreiro') {
       const baseLen =
@@ -874,65 +939,57 @@ export class ArenaRenderer {
           : arch === 'machado'
           ? 31
           : 33;
-      const wKind: HeroWeaponSpriteKind =
-        arch === 'espada_grande'
-          ? 'greatsword'
-          : arch === 'sabre'
-          ? 'sabre'
-          : arch === 'clava'
-          ? 'club'
-          : arch === 'alabarda'
-          ? 'halberd'
-          : arch === 'machado'
-          ? 'axe'
-          : 'sword';
       const len = Math.round(baseLen * scale);
       const outerR = ball.radius + len;
       drawSpinTrail(aim, outerR, wCol);
-      const mainSpr = getHeroWeaponSprite(wKind, len, el, tier);
-      drawWeaponOnBody(ctx, mainSpr, ball.x, ball.y, aim, outerR, ball.spinDir);
+      const mainSpr = getWeaponIconSprite({ slot: 'weapon', element: el, archetype: arch });
+      const drawScale = Math.max(1.35, len / 17);
+      drawIconWeapon(mainSpr, aim, ball.radius + len * 0.52, drawScale, true);
 
       const oppA = aim + Math.PI;
       if (offKind === 'espada_sec') {
         const oppLen = Math.round(29 * scale);
         const oppOuterR = ball.radius + oppLen;
         drawSpinTrail(oppA, oppOuterR, oCol);
-        const offSpr = getHeroWeaponSprite(arch === 'sabre' ? 'sabre' : 'offsword', oppLen, offEl, tier);
-        drawWeaponOnBody(ctx, offSpr, ball.x, ball.y, oppA, oppOuterR, ball.spinDir);
+        const offSpr = getWeaponIconSprite({
+          slot: arch === 'sabre' ? 'weapon' : 'grimoire',
+          element: offEl,
+          archetype: arch === 'sabre' ? 'sabre' : undefined,
+          offhandKind: 'espada_sec',
+        });
+        drawIconWeapon(offSpr, oppA, ball.radius + oppLen * 0.52, Math.max(1.2, oppLen / 17), true);
       } else if (offKind === 'escudo') {
-        const shieldSpan = Math.round(8 * (0.88 + scale * 0.14));
-        const shieldOuterR = ball.radius + Math.round(14 * scale);
-        const shSpr = getHeroWeaponSprite('shield', shieldSpan, offEl, tier);
-        drawWeaponOnBody(ctx, shSpr, ball.x, ball.y, oppA, shieldOuterR, 1);
+        const shSpr = getWeaponIconSprite({ slot: 'grimoire', element: offEl, offhandKind: 'escudo' });
+        drawIconWeapon(shSpr, oppA, ball.radius + Math.round(10 * scale), Math.max(1.05, 1.05 * scale), false);
       }
       return;
     }
 
-    // === 2. ASSASSINO (ADAGA, KATANA NINJA, GARRA) ===
+    // === 2. ASSASSINO (ADAGA, KATANA, GARRA) ===
     if (cls === 'assassino') {
       const toxic = offKind === 'veneno';
-      const isClaw = arch === 'garra';
       const isKatana = arch === 'katana';
       const len = Math.round((isKatana ? 31 : toxic ? 27 : 25) * scale);
       const outerR = ball.radius + len;
       drawSpinTrail(aim, outerR, toxic ? '#82f068' : wCol);
-      const kind: HeroWeaponSpriteKind = isKatana ? 'katana' : isClaw ? 'claws' : toxic ? 'toxic_dagger' : 'dagger';
-      const mainSpr = getHeroWeaponSprite(kind, len, el, tier);
-      drawWeaponOnBody(ctx, mainSpr, ball.x, ball.y, aim, outerR, ball.spinDir);
+      const mainSpr = getWeaponIconSprite({ slot: 'weapon', element: el, archetype: arch });
+      drawIconWeapon(mainSpr, aim, ball.radius + len * 0.52, Math.max(1.2, len / 17), true);
 
       if (offKind === 'adaga_sec') {
         const oppA = aim + Math.PI;
         const oppLen = Math.round((isKatana ? 26 : 23) * scale);
         const oppOuterR = ball.radius + oppLen;
         drawSpinTrail(oppA, oppOuterR, oCol);
-        const offSpr = getHeroWeaponSprite(isKatana ? 'katana' : 'dagger', oppLen, offEl, tier);
-        drawWeaponOnBody(ctx, offSpr, ball.x, ball.y, oppA, oppOuterR, ball.spinDir);
+        const offSpr = getWeaponIconSprite({
+          slot: isKatana ? 'weapon' : 'grimoire',
+          element: offEl,
+          archetype: isKatana ? 'katana' : undefined,
+          offhandKind: 'adaga_sec',
+        });
+        drawIconWeapon(offSpr, oppA, ball.radius + oppLen * 0.52, Math.max(1.1, oppLen / 17), true);
       } else if (toxic) {
-        const vx = Math.round(ball.x + Math.cos(aim - 1.1) * (ball.radius + 5));
-        const vy = Math.round(ball.y + Math.sin(aim - 1.1) * (ball.radius + 5));
-        px(ctx, vx - 3, vy - 3, 6, 7, '#0b090a');
-        px(ctx, vx - 2, vy - 2, 4, 5, '#63c74d');
-        px(ctx, vx - 1, vy - 1, 2, 2, '#d8ff9e');
+        const vSpr = getWeaponIconSprite({ slot: 'grimoire', element: offEl, offhandKind: 'veneno' });
+        drawIconWeapon(vSpr, aim - 1.15, ball.radius + 8, 0.88, false);
       }
       return;
     }
@@ -942,48 +999,38 @@ export class ArenaRenderer {
       const len = Math.round((arch === 'pistola' ? 20 : 22) * scale);
       const outerR = ball.radius + len;
       drawSpinTrail(aim, outerR, wCol);
-      const rngKind: HeroWeaponSpriteKind =
-        arch === 'pistola' ? 'pistol' : arch === 'besta' ? 'crossbow' : 'bow';
-      const bowSpr = getHeroWeaponSprite(rngKind, len, el, tier);
-      drawWeaponOnBody(ctx, bowSpr, ball.x, ball.y, aim, outerR, 1);
+      const rngSpr = getWeaponIconSprite({ slot: 'weapon', element: el, archetype: arch });
+      drawIconWeapon(rngSpr, aim, ball.radius + Math.round(len * 0.54), Math.max(1.15, 1.18 * scale), true);
 
-      const lx = Math.round(ball.x + Math.cos(aim + Math.PI) * (ball.radius + 5));
-      const ly = Math.round(ball.y + Math.sin(aim + Math.PI) * (ball.radius + 5));
-      if (offKind === 'aljava') {
-        px(ctx, lx - 3, ly - 4, 6, 8, '#0b090a');
-        px(ctx, lx - 2, ly - 3, 4, 6, '#754e2e');
-        px(ctx, lx - 2, ly - 5, 1, 2, oCol);
-        px(ctx, lx, ly - 6, 1, 3, '#ffffff');
-        px(ctx, lx + 2, ly - 5, 1, 2, oCol);
-      } else if (offKind === 'luneta') {
-        drawPixelCircleOutline(ctx, lx, ly, 4, '#dfbe74', false);
-        drawPixelDisc(ctx, lx, ly, 2, oCol);
-        px(ctx, lx, ly, 1, 1, '#ffffff');
+      if (offKind === 'aljava' || offKind === 'luneta') {
+        const offSpr = getWeaponIconSprite({ slot: 'grimoire', element: offEl, offhandKind: offKind });
+        drawIconWeapon(offSpr, aim + Math.PI, ball.radius + 8, 0.9, false);
       }
       return;
     }
 
-    // === 4. CONJURADOR (CAJADO, CETRO, RELÍQUIA, BACKSWORD TAOÍSTA) ===
-    const staffLen = Math.round((arch === 'espada' ? 24 : 18) * scale);
-    const staffOuterR = ball.radius + staffLen;
-    const staffKind: HeroWeaponSpriteKind =
-      arch === 'espada'
-        ? 'sword'
-        : arch === 'cetro'
-        ? 'scepter'
-        : arch === 'reliquia'
-        ? 'relic_staff'
-        : 'staff';
-    const staffSpr = getHeroWeaponSprite(staffKind, staffLen, el, tier);
-    drawWeaponOnBody(ctx, staffSpr, ball.x, ball.y, aim, staffOuterR, 1);
+    // === 4. CONJURADOR (CAJADO, CETRO, GRIMÓRIO, RELÍQUIA, BACKSWORD) ===
+    const staffLen = Math.round((arch === 'espada' ? 24 : 20) * scale);
+    const staffSpr = getWeaponIconSprite({ slot: 'weapon', element: el, archetype: arch });
+    drawIconWeapon(
+      staffSpr,
+      aim,
+      ball.radius + Math.round(staffLen * 0.54),
+      staffSpr.isLong ? Math.max(1.15, staffLen / 16.5) : Math.max(1.0, 1.05 * scale),
+      staffSpr.isLong
+    );
 
     if (offKind === 'grimorio') {
-      const gx = Math.round(ball.x + Math.cos(aim - 1.15) * (ball.radius + 6));
-      const gy = Math.round(ball.y + Math.sin(aim - 1.15) * (ball.radius + 6) + Math.sin(this.animTime * 7));
-      px(ctx, gx - 4, gy - 3, 9, 7, '#0b090a');
-      px(ctx, gx - 3, gy - 2, 7, 5, oCol);
-      px(ctx, gx - 2, gy - 1, 2, 3, '#fff7e0');
-      px(ctx, gx + 1, gy - 1, 2, 3, '#fff7e0');
+      const bob = Math.sin(this.animTime * 7) * 1.5;
+      const gSpr = getWeaponIconSprite({ slot: 'grimoire', element: offEl, offhandKind: 'grimorio' });
+      const gx = ball.x + Math.cos(aim - 1.2) * (ball.radius + 9);
+      const gy = ball.y + Math.sin(aim - 1.2) * (ball.radius + 9) + bob;
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(Math.round(gx), Math.round(gy));
+      ctx.scale(0.88, 0.88);
+      ctx.drawImage(gSpr.canvas, -8, -8);
+      ctx.restore();
     }
   }
 

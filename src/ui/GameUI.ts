@@ -20,7 +20,9 @@ import {
   getEffectiveItemStats,
   getItemBattlePower,
   getLootUnlockTier,
+  getMaxUpgradeForHeroLevel,
   getNextLootUnlockTier,
+  getRequiredHeroLevelForUpgrade,
   getSellValue,
   getSkillCost,
   getSkillNode,
@@ -1093,6 +1095,37 @@ export class GameUI {
         )
         .join('');
 
+      const hitDmg = this.engine.p1.scaledPrimaryDamage;
+      const cdrPct = Math.round((1 - (l.skillCooldownMult ?? 1)) * 100);
+      const critChancePct = Math.round(l.critChance * 100);
+      const critDmgPct = Math.round((l.critDamageMult ?? 1.65) * 100);
+      const skillPwrPct = Math.round((l.skillPowerMult ?? 1) * 100);
+      const reachPct = Math.round((l.weaponScale ?? 1) * 100);
+      const statsCardHtml = `
+        <div class="df-frame profile-stats-card">
+          <div class="df-serif" style="font-size:10.5px;color:#dfbe82;font-weight:700;display:flex;justify-content:space-between;align-items:center">
+            <span>STATUS DO PERSONAGEM</span>
+            <span style="font-family:'Inter',sans-serif;font-size:9.5px;color:#bdb2a2">Andar ${d.floor}/${d.maxFloor}</span>
+          </div>
+          <div class="profile-stats-grid">
+            <div class="pstat-item"><span class="pstat-lbl">HP Máx</span><strong class="pstat-val" style="color:#7cf0a8">${el.maxHp + l.bonusHp}</strong></div>
+            <div class="pstat-item"><span class="pstat-lbl">Escudo</span><strong class="pstat-val" style="color:#73eff7">${el.startShield + l.bonusShield}</strong></div>
+            <div class="pstat-item"><span class="pstat-lbl">Dano</span><strong class="pstat-val" style="color:#ff9e68">${hitDmg} (${Math.round(l.damageMult * 100)}%)</strong></div>
+            <div class="pstat-item"><span class="pstat-lbl">Redução CD</span><strong class="pstat-val" style="color:#63d2ff">${cdrPct > 0 ? `-${cdrPct}%` : '0%'}</strong></div>
+            <div class="pstat-item"><span class="pstat-lbl">Chance Crítica</span><strong class="pstat-val" style="color:#ffe07d">${critChancePct}%</strong></div>
+            <div class="pstat-item"><span class="pstat-lbl">Dano Crítico</span><strong class="pstat-val" style="color:#ffd056">${critDmgPct}%</strong></div>
+            <div class="pstat-item"><span class="pstat-lbl">Poder Skills</span><strong class="pstat-val" style="color:#d796ff">${skillPwrPct}%</strong></div>
+            <div class="pstat-item"><span class="pstat-lbl">Vel. Ataque</span><strong class="pstat-val">${Math.round(l.castSpeedMult * 100)}%</strong></div>
+            <div class="pstat-item"><span class="pstat-lbl">Vampirismo</span><strong class="pstat-val" style="color:#ff8a95">${Math.round(l.lifesteal * 100)}%</strong></div>
+            <div class="pstat-item"><span class="pstat-lbl">Alcance Arma</span><strong class="pstat-val">${reachPct}%</strong></div>
+            <div class="pstat-item"><span class="pstat-lbl">Vel. Arena</span><strong class="pstat-val">${Math.round(l.moveSpeedMult * 100)}%</strong></div>
+            <div class="pstat-item"><span class="pstat-lbl">Projéteis</span><strong class="pstat-val">${1 + l.extraProjectiles}x</strong></div>
+            <div class="pstat-item"><span class="pstat-lbl">Carga Supremo</span><strong class="pstat-val" style="color:#7cc5f5">${Math.round(l.ultChargeMult * 100)}%</strong></div>
+            <div class="pstat-item"><span class="pstat-lbl">Ouro / Baús</span><strong class="pstat-val" style="color:#dfbe82">${l.mobGoldLevel > 0 ? `N${l.mobGoldLevel}` : 'Bloq.'} / ${l.chestHunterLevel > 0 ? `N${l.chestHunterLevel}` : 'Chefe'}</strong></div>
+          </div>
+        </div>
+      `;
+
       body.innerHTML = `
         ${subTabsHtml}
 
@@ -1149,6 +1182,8 @@ export class GameUI {
             ${canRebornNow ? 'ASCENDER >' : 'VER >'}
           </button>
         </div>
+
+        ${statsCardHtml}
 
         ${synergyHtml}
 
@@ -1475,7 +1510,7 @@ export class GameUI {
               <span>HP <strong>${elCfg.maxHp + loadout.bonusHp}</strong></span>
               <span>ATQ <strong>${Math.round(loadout.damageMult * 100)}%</strong></span>
               <span>GIRO <strong>${Math.round(loadout.castSpeedMult * 100)}%</strong></span>
-              <span>CRIT <strong>${Math.round(loadout.critChance * 100)}%</strong></span>
+              <span>CH.CRÍT <strong>${Math.round(loadout.critChance * 100)}%</strong></span>
             </div>
 
             <div class="pd-soc-strip" title="Gemas encaixadas na Arma">
@@ -1851,7 +1886,7 @@ export class GameUI {
     if (st.castSpeedMult) parts.push(`+${Math.round(st.castSpeedMult * 100)}% Cast`);
     if (st.ultChargeMult) parts.push(`+${Math.round(st.ultChargeMult * 100)}% Ult`);
     if (st.lifesteal) parts.push(`+${Math.round(st.lifesteal * 100)}% Dreno`);
-    if (st.critChance) parts.push(`+${Math.round(st.critChance * 100)}% Crit`);
+    if (st.critChance) parts.push(`+${Math.round(st.critChance * 100)}% Chance Crítica`);
     if (st.extraProjectiles) parts.push(`+${st.extraProjectiles} Proj`);
 
     const bp = getItemBattlePower(it);
@@ -1889,6 +1924,17 @@ export class GameUI {
         (it.slot === 'amulet' && !this.store.data.equipped.amuletUid) ||
         (it.slot === 'soul' && !this.store.data.equipped.soulUid));
 
+    const maxForgeCap = getMaxUpgradeForHeroLevel(this.store.data.heroLevel, this.store.data.rebornCount ?? 0);
+    const isLevelCapped = it.upgrade < MAX_WEAPON_UPGRADE && it.upgrade >= maxForgeCap;
+    const reqForgeLvl = getRequiredHeroLevelForUpgrade(it.upgrade + 1);
+    const forgeBtnDisabled = it.upgrade >= MAX_WEAPON_UPGRADE || isLevelCapped || this.store.data.gold < upgCost;
+    const forgeBtnLabel =
+      it.upgrade >= MAX_WEAPON_UPGRADE
+        ? `${uiIco('anvil', 12)} FORJA MÁX (+${MAX_WEAPON_UPGRADE})`
+        : isLevelCapped
+        ? `${uiIco('lock', 12)} FORJA +${it.upgrade + 1} (NV. ${reqForgeLvl})`
+        : `${uiIco('anvil', 12)} FORJAR +1 (${upgCost} ${uiIco('gold', 10)})`;
+
     return `
       <div class="df-frame inspector" style="border-color:${rar.color}">
         <div class="inspector-top">
@@ -1897,15 +1943,15 @@ export class GameUI {
           </span>
           <span class="bp-chip">BP +${bp}</span>
         </div>
-        <div class="inspector-desc">${subLine}${parts.join(' · ')}</div>
+        <div class="inspector-desc">${subLine}${parts.join(' · ')}${isLevelCapped ? `<br/><span style="color:#e6cf9c">Teto de Forja atual: +${maxForgeCap} (Suba p/ Nv. ${reqForgeLvl} p/ +${it.upgrade + 1})</span>` : ''}</div>
         <div class="inspector-btns">
           ${
             !isEq
               ? `<button class="df-btn small emerald ${isNewOrEmpty ? 'attn-btn' : ''}" id="btn-b-equip">EQUIPAR${isNewOrEmpty ? `<span class="red-dot"></span>` : ''}</button>`
               : `<button class="df-btn small" disabled>EQUIPADO</button>`
           }
-          <button class="df-btn small gold" id="btn-b-upg" ${it.upgrade >= MAX_WEAPON_UPGRADE || this.store.data.gold < upgCost ? 'disabled' : ''}>
-            ${uiIco('anvil', 12)} FORJAR +1 (${upgCost} ${uiIco('gold', 10)})
+          <button class="df-btn small ${isLevelCapped ? '' : 'gold'}" id="btn-b-upg" ${forgeBtnDisabled ? 'disabled' : ''}>
+            ${forgeBtnLabel}
           </button>
           ${!isEq && it.slot !== 'soul' ? `<button class="df-btn small crimson" id="btn-b-sell">+${sellVal} ${uiIco('gold', 10)}</button>` : ''}
         </div>
@@ -2710,10 +2756,10 @@ export class GameUI {
 
     body.querySelectorAll<HTMLButtonElement>('[data-open-chest]').forEach((b) => {
       b.addEventListener('click', () => {
-        const res = this.store.openChest(b.dataset.openChest as ChestCategory, Number(b.dataset.cost));
+        const cat = b.dataset.openChest as ChestCategory;
+        const res = this.store.openChest(cat, Number(b.dataset.cost));
         if (res.ok && res.item) {
-          this.audio.playUltimate();
-          this.showItemRevealModal('RECOMPENSA DO BAÚ', res.item);
+          this.showItemRevealModal('BAÚ ABERTO!', res.item, cat);
         } else {
           this.showToast(res.msg);
         }
@@ -3095,33 +3141,125 @@ export class GameUI {
     this.shell.appendChild(overlay);
   }
 
-  private showItemRevealModal(title: string, item: OwnedItem): void {
+  private showItemRevealModal(title: string, item: OwnedItem, chestCategory?: ChestCategory): void {
     const rar = RARITY_META[item.rarity];
+    const st = getEffectiveItemStats(item);
+    const bp = getItemBattlePower(item);
+    const sellVal = getSellValue(item);
     const elTxt = item.element ? ` · ${getElement(item.element).name}` : '';
+
+    const statChips: string[] = [];
+    if (st.bonusHp) statChips.push(`+${st.bonusHp} HP`);
+    if (st.bonusShield) statChips.push(`+${st.bonusShield} Esc`);
+    if (st.damageMult) statChips.push(`+${Math.round(st.damageMult * 100)}% Dano`);
+    if (st.castSpeedMult) statChips.push(`+${Math.round(st.castSpeedMult * 100)}% Cast`);
+    if (st.critChance) statChips.push(`+${Math.round(st.critChance * 100)}% Ch. Crít.`);
+    if (st.lifesteal) statChips.push(`+${Math.round(st.lifesteal * 100)}% Dreno`);
+    if (st.moveSpeedMult) statChips.push(`+${Math.round(st.moveSpeedMult * 100)}% Vel.`);
+    if (st.extraProjectiles) statChips.push(`+${st.extraProjectiles} Proj`);
+
     const overlay = document.createElement('div');
     overlay.className = 'modal-backdrop';
-    overlay.innerHTML = `
-      <div class="df-frame modal-card" style="border-color:${rar.color}">
-        <h2 class="modal-title" style="color:${rar.color}">${title}</h2>
-        <div class="df-rule"></div>
-        <div style="padding:4px">${itemIco(item, 44)}</div>
-        <div class="df-serif" style="font-size:12px;font-weight:700;color:${rar.color}">${item.name}</div>
-        <div style="font-size:11px;color:#cfc6b8">${rar.label.toUpperCase()}${elTxt}<br/>${item.description}</div>
-        <div style="display:flex;gap:6px;width:100%;margin-top:4px">
-          <button class="df-btn emerald" style="flex:1" id="rev-equip">EQUIPAR</button>
-          <button class="df-btn" style="flex:1" id="rev-ok">GUARDAR</button>
+
+    const renderRevealStage = () => {
+      this.audio.playUltimate();
+      overlay.innerHTML = `
+        <div class="df-frame modal-card chest-reveal-card" style="border-color:${rar.color};--rar-col:${rar.color}">
+          <div class="chest-reveal-flash"></div>
+          <div class="chest-rarity-banner" style="color:${rar.color};border-color:${rar.color}">
+            ${rar.label.toUpperCase()}${elTxt} · BP +${bp}
+          </div>
+          <h2 class="modal-title" style="color:${rar.color};margin-top:2px">${title}</h2>
+          <div class="df-rule"></div>
+
+          <div class="chest-pedestal-stage">
+            <div class="chest-aura-rays" style="background:conic-gradient(from 0deg, transparent 0deg, ${rar.color}55 20deg, transparent 45deg, ${rar.color}44 90deg, transparent 130deg, ${rar.color}55 180deg, transparent 225deg, ${rar.color}44 270deg, transparent 315deg, ${rar.color}55 360deg)"></div>
+            <div class="chest-item-glow" style="background:radial-gradient(circle, ${rar.color}66 0%, transparent 72%)"></div>
+            <div class="chest-item-pop">${itemIco(item, 56)}</div>
+          </div>
+
+          <div class="df-serif" style="font-size:13px;font-weight:800;color:${rar.color};letter-spacing:0.5px">${item.name}</div>
+          <div style="font-size:10.5px;color:#cfc6b8;line-height:1.35">${item.description}</div>
+
+          ${
+            statChips.length > 0
+              ? `<div class="reveal-stats-pills">${statChips.map((c) => `<span>${c}</span>`).join('')}</div>`
+              : ''
+          }
+
+          <div class="reveal-actions-3">
+            <button class="df-btn small emerald" id="rev-equip">EQUIPAR</button>
+            <button class="df-btn small" id="rev-ok">GUARDAR</button>
+            <button class="df-btn small crimson" id="rev-sell">VENDER +${sellVal} ${uiIco('gold', 10)}</button>
+          </div>
         </div>
-      </div>
-    `;
-    overlay.querySelector('#rev-equip')?.addEventListener('click', () => {
-      this.store.equipItem(item.uid);
-      this.engine.syncLiveBuild();
-      this.renderSkillHotbar();
-      this.audio.playHeal();
-      overlay.remove();
-      this.showToast(`${item.name} equipado!`);
-    });
-    overlay.querySelector('#rev-ok')?.addEventListener('click', () => overlay.remove());
+      `;
+
+      overlay.querySelector('#rev-equip')?.addEventListener('click', () => {
+        const ok = this.store.equipItem(item.uid);
+        if (!ok) {
+          this.showToast('Item de outra classe — guardado no inventário!');
+          overlay.remove();
+          return;
+        }
+        this.selectedItemUid = item.uid;
+        this.engine.syncLiveBuild();
+        this.renderSkillHotbar();
+        this.audio.playHeal();
+        overlay.remove();
+        this.showToast(`${item.name} equipado!`);
+      });
+
+      overlay.querySelector('#rev-ok')?.addEventListener('click', () => {
+        this.audio.playClick();
+        overlay.remove();
+      });
+
+      overlay.querySelector('#rev-sell')?.addEventListener('click', () => {
+        const res = this.store.sellItem(item.uid);
+        this.audio.playClick();
+        overlay.remove();
+        if (res.ok) {
+          this.showToast(`Vendido na hora por +${res.gold} Ouro!`);
+        }
+      });
+    };
+
+    if (chestCategory) {
+      let revealed = false;
+      const triggerReveal = () => {
+        if (revealed) return;
+        revealed = true;
+        renderRevealStage();
+      };
+
+      overlay.innerHTML = `
+        <div class="df-frame modal-card chest-opening-card" style="border-color:${rar.color};--rar-col:${rar.color}" id="chest-open-tap">
+          <div class="df-serif" style="font-size:12px;color:#ffe07d;font-weight:700;letter-spacing:1.2px">ROMPENDO SELO...</div>
+          <div class="chest-pedestal-stage opening">
+            <div class="chest-aura-rays fast" style="background:conic-gradient(from 0deg, transparent 0deg, ${rar.color}66 25deg, transparent 60deg, #ffe07d55 120deg, transparent 180deg, ${rar.color}66 240deg, transparent 300deg, #ffe07d55 360deg)"></div>
+            <div class="chest-item-glow pulse" style="background:radial-gradient(circle, ${rar.color}88 0%, transparent 72%)"></div>
+            <div class="chest-shaking">${chestIco(chestCategory, 68)}</div>
+          </div>
+          <div style="font-size:10px;color:#bdb2a2">Toque para acelerar</div>
+        </div>
+      `;
+
+      this.audio.playClick();
+      const t1 = window.setTimeout(() => { if (!revealed) this.audio.playClick(); }, 280);
+      const t2 = window.setTimeout(() => { if (!revealed) this.audio.playHeal(); }, 580);
+      const t3 = window.setTimeout(() => triggerReveal(), 920);
+
+      overlay.querySelector('#chest-open-tap')?.addEventListener('click', () => {
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+        window.clearTimeout(t3);
+        triggerReveal();
+      });
+    } else {
+      renderRevealStage();
+    }
+
     this.shell.appendChild(overlay);
   }
 

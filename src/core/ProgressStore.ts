@@ -55,6 +55,8 @@ import {
   getGemBattlePower,
   getGemStats,
   getItemBattlePower,
+  getMaxUpgradeForHeroLevel,
+  getRequiredHeroLevelForUpgrade,
   getSellValue,
   getSkillCost,
   getSkillNode,
@@ -500,6 +502,14 @@ export class ProgressStore {
     if (!item) return { ok: false, msg: 'Item não encontrado.' };
     if (item.upgrade >= MAX_WEAPON_UPGRADE) {
       return { ok: false, msg: `Já está no máximo (+${MAX_WEAPON_UPGRADE})!` };
+    }
+    const maxCap = getMaxUpgradeForHeroLevel(this.data.heroLevel, this.data.rebornCount ?? 0);
+    if (item.upgrade >= maxCap) {
+      const reqLvl = getRequiredHeroLevelForUpgrade(item.upgrade + 1);
+      return {
+        ok: false,
+        msg: `Forja +${item.upgrade + 1} requer Herói Nv. ${reqLvl} (ganhe XP no Coliseu)!`,
+      };
     }
     const cost = getUpgradeCost(item);
     if (this.data.gold < cost) return { ok: false, msg: `Precisa de ${cost} Ouro!` };
@@ -1124,6 +1134,7 @@ export class ProgressStore {
         lifesteal: isBoss ? 0.06 : 0,
         extraProjectiles: isBoss && diff >= 2 ? 1 : 0,
         critChance: Math.min(0.28, 0.04 + round * 0.02 + diff * 0.02),
+        critDamageMult: Number((1.6 + diff * 0.05).toFixed(2)),
         mobGoldLevel: 0,
         chestHunterLevel: 0,
       },
@@ -1226,6 +1237,21 @@ export class ProgressStore {
     const totalHpMult = cls.hpMult + (asc?.hpMultBonus ?? 0) + reborn * 0.18;
     bonusHp = Math.round(bonusHp * totalHpMult + (totalHpMult - 1) * 180);
 
+    const ascCritDmg =
+      asc?.id === 'renegado'
+        ? 0.28
+        : asc?.id === 'corsario'
+        ? 0.22
+        : asc?.id === 'trojan' || asc?.id === 'ninja'
+        ? 0.18
+        : asc
+        ? 0.1
+        : 0;
+    const clsCritDmg = cls.id === 'assassino' ? 0.18 : cls.id === 'atirador' ? 0.1 : 0;
+    const critDamageMult = Number(
+      (1.65 + clsCritDmg + ascCritDmg + (sk.crit_mastery ?? 0) * 0.1 + reborn * 0.06).toFixed(2)
+    );
+
     return {
       heroClass: this.data.heroClass,
       ascension: asc?.id ?? null,
@@ -1259,7 +1285,8 @@ export class ProgressStore {
       ultChargeMult: Number(Math.min(2.5, ultChargeMult).toFixed(2)),
       lifesteal: Number(Math.min(0.45, lifesteal).toFixed(2)),
       extraProjectiles: Math.min(3, extraProjectiles),
-      critChance: Number(Math.min(0.7, critChance).toFixed(2)),
+      critChance: Number(Math.min(0.75, critChance).toFixed(2)),
+      critDamageMult,
       mobGoldLevel: sk.gold_harvest ?? 0,
       chestHunterLevel: sk.chest_hunter ?? 0,
     };

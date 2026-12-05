@@ -88,6 +88,11 @@ export class GameEngine {
   public waveInFloor = 1; // 1..3 mobs, 4 = Chefe do Andar
   public waveTransitionTimer = 0;
   public respawnTimer = 0;
+  public deathAnimTimer = 0;
+  public deathAnimMax = 1.65;
+  public deathX = 0;
+  public deathY = 0;
+  private deathNextWave = 1;
 
   // Mina de Gemas
   public gemMineTimer = 0;
@@ -329,7 +334,7 @@ export class GameEngine {
   }
 
   /**
-   * Executa as 24 Skills exclusivas das 8 Ascensões (Reborn)
+   * Executa as 24 Skills exclusivas das 8 Ascensões (Reborn) — todas com efeitos verificados e direção firme à frente!
    */
   private executeAscensionSkill(
     asc: HeroAscensionId,
@@ -353,8 +358,9 @@ export class GameEngine {
     const sz = mod.sizeMult * 1.08;
     const kbMult = mod.utilityMult;
     const baseDmg = Math.max(10, Math.round(caster.scaledPrimaryDamage * skMult));
+    const overCrit = mod.hasOvercharge;
 
-    // 1. NECROMANTE (Espectros + Dreno + Vórtice Abissal)
+    // 1. NECROMANTE (Lança Cadavérica AoE + Pacto de Ossos + Exército do Abismo)
     if (asc === 'necromante') {
       if (slot === 0) {
         this.audio.playCast('sombra');
@@ -365,21 +371,28 @@ export class GameEngine {
               synergyFx: 'toxic_vortex', synergyColor: c1, synergyColor2: c2,
               x: sx, y: sy, vx: Math.cos(a) * 215, vy: Math.sin(a) * 215,
               radius: Math.round(9 * sz), visualScale: sz * 1.12, bouncesLeft: 1 + mod.extraBounces,
-              damage: Math.round(baseDmg * 1.3), life: 2.3,
+              damage: Math.round(baseDmg * 1.25), life: 2.3,
+              aoeBlastRadius: Math.round(44 * sz), forceCrit: overCrit,
             })
           );
         }
-        caster.heal(Math.max(3, Math.round(baseDmg * 0.16)));
+        const h = caster.heal(Math.max(4, Math.round(baseDmg * 0.2)));
+        if (h > 0) this.spawnFloat(caster.x, caster.y - 12, `+${h} HP`, '#7cf0a8');
       } else if (slot === 1) {
         this.audio.playHeal();
         const sh = caster.addShield(Math.round((28 + caster.maxHp * 0.14) * skMult));
         if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} OSSO`, c1);
+        if (overCrit) {
+          caster.clearStatus('freeze');
+          caster.clearStatus('burn');
+          caster.clearStatus('poison');
+        }
         const cnt = 3 + mod.extraCount;
-        const life = Number((4.5 * kbMult).toFixed(2));
+        const life = Number((4.8 * kbMult).toFixed(2));
         for (let i = 0; i < cnt; i++) {
           this.orbitBlades.push({
             owner: side, angle: (Math.PI * 2 * i) / cnt, radius: Math.round(32 * sz), speed: 7.4,
-            damage: Math.round(baseDmg * 0.48), element: 'sombra', color: c1, secondaryColor: c2,
+            damage: Math.round(baseDmg * 0.5), element: 'sombra', color: c1, secondaryColor: c2,
             life, maxLife: life, hitCooldown: 0, style: 'rune',
           });
         }
@@ -387,37 +400,45 @@ export class GameEngine {
         this.audio.playUltimate();
         this.spawnHazard('gravity', side, 'sombra', tx, ty, Math.round(36 * sz), 3.2 * kbMult);
         this.spawnMagicCircle(tx, ty, Math.round(46 * sz), c1, c2, 0.75);
-        this.applyAreaDamageAround(caster, tx, ty, Math.round(62 * sz), Math.round(baseDmg * 1.25), 'sombra', Math.round(90 * kbMult));
-        const cnt = 4 + mod.extraCount;
-        for (let i = 0; i < cnt; i++) {
-          const a = angle + (Math.PI * 2 * i) / cnt;
+        this.applyAreaDamageAround(caster, tx, ty, Math.round(62 * sz), Math.round(baseDmg * 1.25), 'sombra', Math.round(90 * kbMult), { forceCrit: overCrit, applyStatus: 'poison' });
+        const specters = 4 + mod.extraCount;
+        const specLife = Number((4.5 * kbMult).toFixed(2));
+        for (let i = 0; i < specters; i++) {
+          const a = angle + (Math.PI * 2 * i) / specters;
+          this.orbitBlades.push({
+            owner: side, angle: a, radius: Math.round(34 * sz), speed: 8.0,
+            damage: Math.round(baseDmg * 0.45), element: 'sombra', color: c1, secondaryColor: c2,
+            life: specLife, maxLife: specLife, hitCooldown: 0, style: 'rune',
+          });
           this.projectiles.push(
             new SpellProjectile({
               owner: side, element: 'sombra', secondaryElement: el2, style: 'singularity',
               synergyFx: 'eclipse_crescent', synergyColor: c1, synergyColor2: c2,
               x: sx, y: sy, vx: Math.cos(a) * 195, vy: Math.sin(a) * 195,
               radius: Math.round(9 * sz), visualScale: sz * 1.15, bouncesLeft: 1 + mod.extraBounces,
-              damage: Math.round(baseDmg * 0.65), life: 2.3,
+              damage: Math.round(baseDmg * 0.55), life: 2.3, forceCrit: overCrit,
             })
           );
         }
-        caster.heal(Math.round(caster.maxHp * 0.14));
+        const h = caster.heal(Math.round(caster.maxHp * 0.14));
+        if (h > 0) this.spawnFloat(caster.x, caster.y - 14, `+${h} HP`, '#7cf0a8');
       }
       return;
     }
 
-    // 2. FEITICEIRO (Taoísta de Fogo/Água — Tornado + Estigma + Julgamento!)
+    // 2. FEITICEIRO (Tornado de Fogo + Estigma & Cura + Julgamento Elemental!)
     if (asc === 'feiticeiro') {
       if (slot === 0) {
         this.audio.playCast('fogo');
         for (const a of this.getSpreadAngles(angle, 1 + mod.extraCount)) {
           this.projectiles.push(
             new SpellProjectile({
-              owner: side, element: el, secondaryElement: el2, style: 'plasma_orb',
+              owner: side, element: 'fogo', secondaryElement: el2, style: 'plasma_orb',
               synergyFx: 'magma_core', synergyColor: c1, synergyColor2: c2,
               x: sx, y: sy, vx: Math.cos(a) * 225, vy: Math.sin(a) * 225,
               radius: Math.round(9 * sz), visualScale: sz * 1.14, bouncesLeft: 1 + mod.extraBounces,
               damage: Math.round(baseDmg * 0.92), life: 2.2,
+              aoeBlastRadius: Math.round(38 * sz), forceCrit: overCrit,
             })
           );
         }
@@ -431,19 +452,22 @@ export class GameEngine {
         caster.clearStatus('burn');
         caster.clearStatus('poison');
         caster.addStatus('haste', 3.6 * kbMult);
-        caster.addUltCharge(24);
+        caster.addUltCharge(24 + mod.extraCount * 8);
       } else {
         this.audio.playUltimate();
         const drops = 3 + mod.extraCount;
+        const lockedAng = angle;
         for (let i = 0; i < drops; i++) {
           this.delayedActions.push({
             timer: i * 0.16,
             run: () => {
               if (!caster.alive) return;
-              const pt = this.projectPointInDirection(caster.x, caster.y, caster.aimAngle + (i - 1) * 0.25, 76);
+              const off = (i - (drops - 1) * 0.5) * 0.22;
+              const targetAng = lockedAng + off;
+              const pt = this.projectPointInDirection(caster.x, caster.y, targetAng, 78);
               this.spawnSkyStrike(pt.x, pt.y, c1, c2, 'meteor', Math.round(30 * sz));
-              this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(52 * sz), Math.round(baseDmg * 0.92), el, Math.round(100 * kbMult));
-              this.fireDirectionalLightning(caster, caster.aimAngle, Math.round(baseDmg * 0.62), true, c2, '#ffffff');
+              this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(52 * sz), Math.round(baseDmg * 0.92), 'fogo', Math.round(100 * kbMult), { forceCrit: overCrit, applyStatus: 'burn' });
+              this.fireDirectionalLightning(caster, targetAng, Math.round(baseDmg * 0.65), true, c2, '#ffffff', overCrit);
             },
           });
         }
@@ -451,31 +475,65 @@ export class GameEngine {
       return;
     }
 
-    // 3. TROJAN (Scent Sword + Ciclone + Fúria de Hércules!)
+    // 3. TROJAN (Scent Sword à frente + Ciclone Trojan 360° + Fúria de Hércules!)
     if (asc === 'trojan') {
       if (slot === 0) {
-        this.audio.playHit(true);
-        this.spawnSlashArc(caster.x, caster.y, Math.round(58 * sz), angle - 1.3, angle + 1.3, c1, c2, Math.round(8 * sz), 0.26);
-        this.applyConeSlashDamage(caster, angle, Math.round(68 * sz), 1.35, Math.round(baseDmg * 1.4), el, Math.round(115 * kbMult));
-        for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
+        const doScent = (ang: number, mult = 1) => {
+          this.audio.playHit(true);
+          this.spawnSlashArc(caster.x, caster.y, Math.round(58 * sz), ang - 1.25, ang + 1.25, c1, c2, Math.round(8 * sz), 0.24);
+          this.applyConeSlashDamage(caster, ang, Math.round(68 * sz), 1.32, Math.round(baseDmg * 1.35 * mult), el, Math.round(115 * kbMult), { forceCrit: overCrit });
+          const ox = caster.x + Math.cos(ang) * (caster.radius + 6);
+          const oy = caster.y + Math.sin(ang) * (caster.radius + 6);
           this.projectiles.push(
             new SpellProjectile({
               owner: side, element: el, secondaryElement: el2, style: 'wind_blade',
               synergyFx: 'eclipse_crescent', synergyColor: c1, synergyColor2: c2,
-              x: sx, y: sy, vx: Math.cos(a) * 265, vy: Math.sin(a) * 265,
+              x: ox, y: oy, vx: Math.cos(ang) * 270, vy: Math.sin(ang) * 270,
               radius: Math.round(9 * sz), visualScale: sz * 1.18, bouncesLeft: 1 + mod.extraBounces,
-              damage: Math.round(baseDmg * 0.85), life: 1.4,
+              damage: Math.round(baseDmg * 0.85 * mult), life: 1.4, pierce: true, forceCrit: overCrit,
             })
           );
-        }
+        };
+        const angles = this.getSpreadAngles(angle, mod.extraCount);
+        angles.forEach((a, idx) => {
+          if (idx === 0) doScent(a, 1);
+          else {
+            this.delayedActions.push({
+              timer: idx * 0.11,
+              run: () => { if (caster.alive) doScent(a, 0.88); },
+            });
+          }
+        });
       } else if (slot === 1) {
-        this.executeClassActiveSkill('guerreiro', 1, caster, c1, c2, angle, sx, sy, tx, ty, mod);
+        // Ciclone Trojan dedicado: investida teleguiada + Haste + corte 360° duplo!
+        this.audio.playHit(true);
+        if (overCrit) {
+          caster.clearStatus('freeze');
+          caster.clearStatus('burn');
+          caster.clearStatus('poison');
+        }
+        const tgt = this.findNearestTargetFor(caster) ?? { x: tx, y: ty };
+        this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.78, c1);
+        caster.addStatus('haste', 3.8 * kbMult);
+        this.spawnSlashArc(caster.x, caster.y, Math.round(48 * sz), 0, Math.PI * 2, c1, c2, Math.round(7 * sz), 0.26);
+        this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(58 * sz), Math.round(baseDmg * 1.12), el, Math.round(105 * kbMult), { forceCrit: overCrit });
+        const extraSpins = 1 + mod.extraCount;
+        for (let i = 1; i <= extraSpins; i++) {
+          this.delayedActions.push({
+            timer: i * 0.15,
+            run: () => {
+              if (!caster.alive) return;
+              this.spawnSlashArc(caster.x, caster.y, Math.round(52 * sz), 0, Math.PI * 2, c2, '#ffffff', Math.round(6 * sz), 0.24);
+              this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(58 * sz), Math.round(baseDmg * 0.82), el2, Math.round(95 * kbMult), { forceCrit: overCrit });
+            },
+          });
+        }
       } else {
         this.audio.playUltimate();
         const tgt = this.findNearestTargetFor(caster) ?? { x: tx, y: ty };
         this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.78, c1);
         this.spawnSkyStrike(caster.x, caster.y, c1, c2, 'pillar', Math.round(42 * sz));
-        this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(72 * sz), Math.round(baseDmg * 1.45), el, Math.round(145 * kbMult));
+        this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(72 * sz), Math.round(baseDmg * 1.45), el, Math.round(145 * kbMult), { forceCrit: overCrit });
         const cnt = 5 + mod.extraCount;
         const life = Number((4.8 * kbMult).toFixed(2));
         for (let i = 0; i < cnt; i++) {
@@ -489,55 +547,135 @@ export class GameEngine {
       return;
     }
 
-    // 4. PALADINO (Corte Sagrado + Escudo da Fé + Superman!)
+    // 4. PALADINO (Corte Sagrado + Escudo da Fé 22% HP + Julgamento Divino!)
     if (asc === 'paladino') {
       if (slot === 0) {
-        this.executeClassActiveSkill('guerreiro', 0, caster, c1, c2, angle, sx, sy, tx, ty, mod);
-        caster.addShield(Math.round((16 + caster.maxHp * 0.06) * skMult));
+        const sh = caster.addShield(Math.round((18 + caster.maxHp * 0.08) * skMult));
+        if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, c1);
+        const angles = this.getSpreadAngles(angle, mod.extraCount);
+        angles.forEach((a, idx) => {
+          const swing = () => {
+            if (!caster.alive) return;
+            this.audio.playHit(true);
+            this.spawnSlashArc(caster.x, caster.y, Math.round(62 * sz), a - 1.35, a + 1.35, c1, c2, Math.round(9 * sz), 0.26);
+            this.applyConeSlashDamage(caster, a, Math.round(72 * sz), 1.42, Math.round(baseDmg * 1.35 * (idx === 0 ? 1 : 0.85)), 'luz', Math.round(165 * kbMult), { forceCrit: overCrit });
+          };
+          if (idx === 0) swing();
+          else this.delayedActions.push({ timer: idx * 0.13, run: swing });
+        });
       } else if (slot === 1) {
+        this.audio.playHeal();
         caster.clearStatus('freeze');
         caster.clearStatus('burn');
         caster.clearStatus('poison');
-        this.executeClassActiveSkill('guerreiro', 1, caster, c1, c2, angle, sx, sy, tx, ty, mod);
+        const sh = caster.addShield(Math.round((34 + caster.maxHp * 0.22) * skMult));
+        if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} FÉ`, c2);
+        const tgt = this.findNearestTargetFor(caster) ?? { x: tx, y: ty };
+        this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.65, c1);
+        this.spawnShockwave(caster.x, caster.y, Math.round(62 * sz), c1, c2);
+        this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(66 * sz), Math.round(baseDmg * 1.15), 'luz', Math.round(165 * kbMult), { forceCrit: overCrit });
+        if (mod.extraCount > 0) {
+          this.delayedActions.push({
+            timer: 0.16,
+            run: () => {
+              if (!caster.alive) return;
+              this.spawnShockwave(caster.x, caster.y, Math.round(56 * sz), c2, '#ffffff');
+              this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(58 * sz), Math.round(baseDmg * 0.8), 'luz', Math.round(120 * kbMult), { forceCrit: overCrit });
+            },
+          });
+        }
       } else {
-        caster.addStatus('haste', 4.5 * kbMult);
-        this.executeClassActiveSkill('guerreiro', 2, caster, c1, c2, angle, sx, sy, tx, ty, { ...mod, extraCount: mod.extraCount + 1 });
+        this.audio.playUltimate();
+        caster.addStatus('haste', 4.6 * kbMult);
+        const sh = caster.addShield(Math.round((28 + caster.maxHp * 0.12) * skMult));
+        if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, c1);
+        const tgt = this.findNearestTargetFor(caster) ?? { x: tx, y: ty };
+        this.spawnSkyStrike(tgt.x, tgt.y, c1, '#ffffff', 'pillar', Math.round(44 * sz));
+        this.applyAreaDamageAround(caster, tgt.x, tgt.y, Math.round(68 * sz), Math.round(baseDmg * 1.35), 'luz', Math.round(130 * kbMult), { forceCrit: overCrit });
+        const cnt = 4 + mod.extraCount;
+        const life = Number((5.0 * kbMult).toFixed(2));
+        for (let i = 0; i < cnt; i++) {
+          this.orbitBlades.push({
+            owner: side, angle: (Math.PI * 2 * i) / cnt, radius: Math.round(33 * sz), speed: 6.8,
+            damage: Math.round(baseDmg * 0.52), element: 'luz', color: c1, secondaryColor: c2,
+            life, maxLife: life, hitCooldown: 0, style: 'rune',
+          });
+        }
       }
       return;
     }
 
-    // 5. ARQUEIRO CELESTE (Scatter Shot 5x + Fly + Rapid Fire 14x!)
+    // 5. ARQUEIRO CELESTE (Scatter Shot 5x + Voo Celeste + Rapid Fire 14x!)
     if (asc === 'arqueiro_celeste') {
       if (slot === 0) {
         this.audio.playCast('vento');
         const fan = 5 + mod.extraCount;
+        for (let i = 0; i < fan; i++) {
+          const off = (i - (fan - 1) * 0.5) * 0.15;
+          this.projectiles.push(
+            new SpellProjectile({
+              owner: side, element: el, secondaryElement: el2, style: 'crystal_shard',
+              synergyFx: fx, synergyColor: c1, synergyColor2: c2,
+              x: sx, y: sy, vx: Math.cos(angle + off) * 305, vy: Math.sin(angle + off) * 305,
+              radius: Math.round(6 * sz), visualScale: sz * 1.08, bouncesLeft: 1 + mod.extraBounces,
+              damage: Math.round(baseDmg * 0.62), life: 2.1, pierce: true, forceCrit: overCrit,
+            })
+          );
+        }
+      } else if (slot === 1) {
+        this.audio.playCast('vento');
+        if (overCrit) {
+          caster.clearStatus('freeze');
+          caster.clearStatus('burn');
+          caster.clearStatus('poison');
+        }
+        const perp = angle + (Math.random() < 0.5 ? Math.PI * 0.65 : -Math.PI * 0.65);
+        this.dashWithAfterimages(caster, caster.x + Math.cos(perp) * 52 * sz, caster.y + Math.sin(perp) * 52 * sz, 1.0, c1);
+        caster.addStatus('haste', 3.6 * kbMult);
+        const fan = 3 + mod.extraCount;
         for (let i = 0; i < fan; i++) {
           const off = (i - (fan - 1) * 0.5) * 0.16;
           this.projectiles.push(
             new SpellProjectile({
               owner: side, element: el, secondaryElement: el2, style: 'crystal_shard',
               synergyFx: fx, synergyColor: c1, synergyColor2: c2,
-              x: sx, y: sy, vx: Math.cos(angle + off) * 300, vy: Math.sin(angle + off) * 300,
-              radius: Math.round(6 * sz), visualScale: sz * 1.08, bouncesLeft: 1 + mod.extraBounces,
-              damage: Math.round(baseDmg * 0.62), life: 2.1,
+              x: caster.x, y: caster.y, vx: Math.cos(angle + off) * 290, vy: Math.sin(angle + off) * 290,
+              radius: Math.round(6 * sz), visualScale: sz * 1.06, bouncesLeft: mod.extraBounces,
+              damage: Math.round(baseDmg * 0.66), life: 2.0, pierce: true, forceCrit: overCrit,
             })
           );
         }
-      } else if (slot === 1) {
-        this.executeClassActiveSkill('atirador', 1, caster, c1, c2, angle, sx, sy, tx, ty, { ...mod, extraCount: mod.extraCount + 1 });
       } else {
-        this.executeClassActiveSkill('atirador', 2, caster, c1, c2, angle, sx, sy, tx, ty, { ...mod, extraCount: mod.extraCount + 2 });
+        this.audio.playUltimate();
+        const center = this.findNearestTargetFor(caster) ?? { x: tx, y: ty };
+        this.spawnMagicCircle(center.x, center.y, Math.round(52 * sz), c1, c2, 1.1);
+        const arrowCount = 14 + mod.extraCount * 3;
+        for (let i = 0; i < arrowCount; i++) {
+          this.delayedActions.push({
+            timer: i * 0.065,
+            run: () => {
+              if (!caster.alive) return;
+              const spread = 70 * sz;
+              const rx = Math.max(BOUNDS.left + 16, Math.min(BOUNDS.right - 16, center.x + (Math.random() - 0.5) * spread));
+              const ry = Math.max(BOUNDS.top + 16, Math.min(BOUNDS.bottom - 16, center.y + (Math.random() - 0.5) * spread));
+              this.spawnSkyStrike(rx, ry, c1, c2, 'arrow', Math.round(24 * sz));
+              this.spawnImpact(rx, ry, 'hit', c1, c2, 0.18);
+              if (i % 2 === 0) this.audio.playHit(false);
+              this.applyAreaDamageAround(caster, rx, ry, Math.round(34 * sz), Math.round(baseDmg * 0.42), i % 2 === 0 ? el : el2, Math.round(30 * kbMult), { forceCrit: overCrit });
+            },
+          });
+        }
       }
       return;
     }
 
-    // 6. CORSÁRIO (Canhão + Dash + Bombardeio Orbital!)
+    // 6. CORSÁRIO (Canhão Explosivo + Dash Sniper Duplo + Bombardeio Orbital 4x!)
     if (asc === 'corsario') {
       if (slot === 0) {
         this.audio.playCast('fogo');
-        this.screenShake = Math.max(this.screenShake, 0.11);
+        this.screenShake = Math.max(this.screenShake, 0.12);
         for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
-          this.fireBeam(caster, a, Math.round(baseDmg * 1.55), c1, c2, Math.round(8 * sz));
+          this.fireBeam(caster, a, Math.round(baseDmg * 1.45), c1, c2, Math.round(8 * sz), { forceCrit: overCrit, bonusCritChance: 0.25 });
           this.projectiles.push(
             new SpellProjectile({
               owner: side, element: el, secondaryElement: el2, style: 'plasma_orb',
@@ -545,23 +683,156 @@ export class GameEngine {
               x: sx, y: sy, vx: Math.cos(a) * 285, vy: Math.sin(a) * 285,
               radius: Math.round(8 * sz), visualScale: sz * 1.12, bouncesLeft: mod.extraBounces,
               damage: Math.round(baseDmg * 0.72), life: 1.9,
+              aoeBlastRadius: Math.round(44 * sz), forceCrit: overCrit, bonusCritChance: 0.25,
             })
           );
         }
       } else if (slot === 1) {
-        this.executeClassActiveSkill('atirador', 1, caster, c1, c2, angle, sx, sy, tx, ty, mod);
+        this.audio.playCast('vento');
+        if (overCrit) {
+          caster.clearStatus('freeze');
+          caster.clearStatus('burn');
+          caster.clearStatus('poison');
+        }
+        const perp = angle + (Math.random() < 0.5 ? Math.PI * 0.65 : -Math.PI * 0.65);
+        this.dashWithAfterimages(caster, caster.x + Math.cos(perp) * 48 * sz, caster.y + Math.sin(perp) * 48 * sz, 1.0, c1);
+        caster.addStatus('haste', 3.4 * kbMult);
+        const beams = 2 + mod.extraCount;
+        for (let i = 0; i < beams; i++) {
+          const off = (i - (beams - 1) * 0.5) * 0.12;
+          this.fireBeam(caster, angle + off, Math.round(baseDmg * 1.05), i % 2 === 0 ? c1 : c2, '#ffffff', Math.round(5 * sz), { forceCrit: overCrit, bonusCritChance: 0.2 });
+        }
       } else {
-        this.executeClassActiveSkill('atirador', 2, caster, c1, c2, angle, sx, sy, tx, ty, { ...mod, extraCount: mod.extraCount + 1 });
+        this.audio.playUltimate();
+        const center = this.findNearestTargetFor(caster) ?? { x: tx, y: ty };
+        this.spawnMagicCircle(center.x, center.y, Math.round(50 * sz), c1, c2, 0.9);
+        this.spawnSkyStrike(center.x, center.y, c1, c2, 'pillar', Math.round(46 * sz));
+        this.applyAreaDamageAround(caster, center.x, center.y, Math.round(62 * sz), Math.round(baseDmg * 1.35), el, Math.round(110 * kbMult), { forceCrit: overCrit, bonusCritChance: 0.25 });
+        const bCount = 4 + mod.extraCount;
+        for (let i = 0; i < bCount; i++) {
+          const o = (i - (bCount - 1) * 0.5) * 0.15;
+          this.fireBeam(caster, angle + o, Math.round(baseDmg * 0.85), i % 2 === 0 ? c1 : c2, '#ffffff', Math.round(6 * sz), { forceCrit: overCrit, bonusCritChance: 0.25 });
+        }
       }
       return;
     }
 
-    // 7 & 8. NINJA / RENEGADO (Twofold Blades / Golpe Traiçoeiro + Shurikens/Manto + Clones/Sentença!)
-    this.executeClassActiveSkill('assassino', slot, caster, c1, c2, angle, sx, sy, tx, ty, {
-      ...mod,
-      extraCount: mod.extraCount + (slot === 2 ? 1 : 0),
-      powerMult: Number((mod.powerMult * 1.15).toFixed(2)),
-    });
+    // 7. NINJA (Twofold Blades + Névoa Ninja 4 Shurikens + Toxic Fog & 4 Clones!)
+    if (asc === 'ninja') {
+      if (slot === 0) {
+        const doTwofold = (mult = 1) => {
+          this.audio.playHit(true);
+          const tgt = this.findNearestTargetFor(caster) ?? { x: tx, y: ty };
+          const tpAng = Math.atan2(tgt.y - caster.y, tgt.x - caster.x);
+          this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.86, c1);
+          this.spawnSlashArc(tgt.x, tgt.y, Math.round(42 * sz), tpAng - 1.1, tpAng + 1.1, c1, '#ffffff', Math.round(7 * sz), 0.22);
+          this.spawnSlashArc(tgt.x, tgt.y, Math.round(34 * sz), tpAng - 0.85, tpAng + 0.85, c2, '#ffffff', Math.round(6 * sz), 0.25);
+          this.applyAreaDamageAround(caster, tgt.x, tgt.y, Math.round(48 * sz), Math.round(baseDmg * 1.45 * mult), el, Math.round(70 * kbMult), { forceCrit: overCrit, bonusCritChance: 0.3 });
+        };
+        doTwofold(1);
+        for (let ex = 1; ex <= mod.extraCount; ex++) {
+          this.delayedActions.push({ timer: ex * 0.14, run: () => { if (caster.alive) doTwofold(0.85); } });
+        }
+      } else if (slot === 1) {
+        this.audio.playHeal();
+        const h = caster.heal(Math.round(caster.maxHp * 0.14 * skMult));
+        if (h > 0) this.spawnFloat(caster.x, caster.y - 12, `+${h} HP`, '#7cf0a8');
+        caster.clearStatus('freeze');
+        caster.clearStatus('burn');
+        if (overCrit) caster.clearStatus('poison');
+        caster.addStatus('haste', 3.4 * kbMult);
+        const cnt = 4 + mod.extraCount;
+        const life = Number((4.6 * kbMult).toFixed(2));
+        for (let i = 0; i < cnt; i++) {
+          this.orbitBlades.push({
+            owner: side, angle: (Math.PI * 2 * i) / cnt, radius: Math.round(31 * sz), speed: 11.2,
+            damage: Math.round(baseDmg * 0.48), element: i % 2 === 0 ? el : 'veneno',
+            color: c1, secondaryColor: c2, life, maxLife: life, hitCooldown: 0, style: 'dagger',
+          });
+        }
+      } else {
+        this.audio.playUltimate();
+        const steps = 4 + mod.extraCount;
+        for (let step = 0; step < steps; step++) {
+          this.delayedActions.push({
+            timer: step * 0.15,
+            run: () => {
+              if (!caster.alive) return;
+              const tgt = this.findNearestTargetFor(caster) ?? this.projectPointInDirection(caster.x, caster.y, angle, 64);
+              const dashAng = Math.atan2(tgt.y - caster.y, tgt.x - caster.x);
+              this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.88, step % 2 === 0 ? c1 : c2);
+              this.spawnSlashArc(tgt.x, tgt.y, Math.round(44 * sz), dashAng - 1.1, dashAng + 1.1, c1, c2, Math.round(7 * sz), 0.24);
+              this.spawnHazard('acid', side, 'veneno', tgt.x, tgt.y, Math.round(28 * sz), 2.8 * kbMult);
+              this.audio.playHit(true);
+              this.applyAreaDamageAround(caster, tgt.x, tgt.y, Math.round(48 * sz), Math.round(baseDmg * (step === steps - 1 ? 1.15 : 0.72)), step % 2 === 0 ? el : 'veneno', Math.round(65 * kbMult), { forceCrit: overCrit || step === steps - 1, applyStatus: 'poison' });
+              if (step === steps - 1) {
+                this.spawnSkyStrike(tgt.x, tgt.y, c1, c2, 'pillar', Math.round(34 * sz));
+              }
+            },
+          });
+        }
+      }
+      return;
+    }
+
+    // 8. RENEGADO (Golpe Traiçoeiro Crítico + Manto Sombrio 16% Cura + Sentença Final!)
+    if (slot === 0) {
+      const doBackstab = (mult = 1) => {
+        this.audio.playHit(true);
+        const tgt = this.findNearestTargetFor(caster) ?? { x: tx, y: ty };
+        const tpAng = Math.atan2(tgt.y - caster.y, tgt.x - caster.x);
+        this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.9, c1);
+        this.spawnSlashArc(tgt.x, tgt.y, Math.round(40 * sz), tpAng - 1.0, tpAng + 1.0, c1, c2, Math.round(8 * sz), 0.24);
+        this.spawnHazard('acid', side, 'veneno', tgt.x, tgt.y, Math.round(28 * sz), 2.8 * kbMult);
+        this.applyAreaDamageAround(caster, tgt.x, tgt.y, Math.round(48 * sz), Math.round(baseDmg * 1.48 * mult), 'veneno', Math.round(75 * kbMult), { forceCrit: true, applyStatus: 'poison' });
+        const h = caster.heal(Math.max(4, Math.round(baseDmg * 0.22)));
+        if (h > 0) this.spawnFloat(caster.x, caster.y - 12, `+${h} HP`, '#7cf0a8');
+      };
+      doBackstab(1);
+      for (let ex = 1; ex <= mod.extraCount; ex++) {
+        this.delayedActions.push({ timer: ex * 0.15, run: () => { if (caster.alive) doBackstab(0.85); } });
+      }
+    } else if (slot === 1) {
+      this.audio.playHeal();
+      caster.clearStatus('freeze');
+      caster.clearStatus('burn');
+      caster.clearStatus('poison');
+      const h = caster.heal(Math.round(caster.maxHp * 0.16 * skMult));
+      if (h > 0) this.spawnFloat(caster.x, caster.y - 12, `+${h} HP`, '#7cf0a8');
+      caster.addStatus('haste', 3.2 * kbMult);
+      const cnt = 3 + mod.extraCount;
+      const life = Number((4.6 * kbMult).toFixed(2));
+      for (let i = 0; i < cnt; i++) {
+        this.orbitBlades.push({
+          owner: side, angle: (Math.PI * 2 * i) / cnt, radius: Math.round(30 * sz), speed: 10.6,
+          damage: Math.round(baseDmg * 0.52), element: 'veneno',
+          color: c1, secondaryColor: c2, life, maxLife: life, hitCooldown: 0, style: 'dagger',
+        });
+      }
+    } else {
+      this.audio.playUltimate();
+      const steps = 4 + mod.extraCount;
+      for (let step = 0; step < steps; step++) {
+        this.delayedActions.push({
+          timer: step * 0.16,
+          run: () => {
+            if (!caster.alive) return;
+            const tgt = this.findNearestTargetFor(caster) ?? this.projectPointInDirection(caster.x, caster.y, angle, 64);
+            const dashAng = Math.atan2(tgt.y - caster.y, tgt.x - caster.x);
+            this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.88, step % 2 === 0 ? c1 : c2);
+            this.spawnSlashArc(tgt.x, tgt.y, Math.round(44 * sz), dashAng - 1.15, dashAng + 1.15, c1, c2, Math.round(8 * sz), 0.24);
+            this.spawnHazard('acid', side, 'veneno', tgt.x, tgt.y, Math.round(28 * sz), 2.8 * kbMult);
+            this.audio.playHit(true);
+            this.applyAreaDamageAround(caster, tgt.x, tgt.y, Math.round(50 * sz), Math.round(baseDmg * (step === steps - 1 ? 1.25 : 0.78)), 'veneno', Math.round(70 * kbMult), { forceCrit: true, applyStatus: 'poison' });
+            if (step === steps - 1) {
+              this.spawnSkyStrike(tgt.x, tgt.y, c1, c2, 'pillar', Math.round(38 * sz));
+              const h = caster.heal(Math.round(caster.maxHp * 0.12));
+              if (h > 0) this.spawnFloat(caster.x, caster.y - 14, `+${h} HP`, '#7cf0a8');
+            }
+          },
+        });
+      }
+    }
   }
 
   private executeClassActiveSkill(
@@ -592,17 +863,29 @@ export class GameEngine {
 
     if (cls === 'guerreiro') {
       const dual = offKind === 'espada_sec';
+      const overCrit = mod.hasOvercharge;
       if (slot === 0) {
+        // Direção travada à frente no cast: NUNCA casta nas costas ao usar Multicast ou Corte Duplo!
         const doSlash = (ang: number, scaleDmg = 1) => {
           this.audio.playHit(true);
           this.screenShake = Math.max(this.screenShake, 0.1);
+          const ox = caster.x + Math.cos(ang) * (caster.radius + 6);
+          const oy = caster.y + Math.sin(ang) * (caster.radius + 6);
           if (dual) {
-            this.spawnSlashArc(caster.x, caster.y, Math.round(52 * sz), ang - 1.25, ang + 1.25, synC1, synC2, Math.round(7 * sz), 0.24);
-            this.spawnSlashArc(caster.x, caster.y, Math.round(46 * sz), ang + 1.25, ang - 1.25, synC2, '#ffffff', Math.round(6 * sz), 0.26);
-            this.applyConeSlashDamage(caster, ang, Math.round(64 * sz), 1.35, Math.round(baseDmg * 1.35 * scaleDmg), el, Math.round(110 * kbMult));
+            // Dois arcos cruzados À FRENTE (sempre startAngle < endAngle!) com 2 impactos rápidos
+            this.spawnSlashArc(caster.x, caster.y, Math.round(54 * sz), ang - 1.22, ang + 1.22, synC1, synC2, Math.round(7 * sz), 0.24);
+            this.applyConeSlashDamage(caster, ang, Math.round(66 * sz), 1.32, Math.round(baseDmg * 0.74 * scaleDmg), el, Math.round(75 * kbMult), { forceCrit: overCrit });
+            this.delayedActions.push({
+              timer: 0.08,
+              run: () => {
+                if (!caster.alive) return;
+                this.spawnSlashArc(caster.x, caster.y, Math.round(46 * sz), ang - 1.05, ang + 1.05, synC2, '#ffffff', Math.round(6 * sz), 0.24);
+                this.applyConeSlashDamage(caster, ang, Math.round(64 * sz), 1.32, Math.round(baseDmg * 0.74 * scaleDmg), el2, Math.round(75 * kbMult), { forceCrit: overCrit });
+              },
+            });
           } else {
             this.spawnSlashArc(caster.x, caster.y, Math.round(56 * sz), ang - 1.35, ang + 1.35, synC1, synC2, Math.round(8 * sz), 0.26);
-            this.applyConeSlashDamage(caster, ang, Math.round(68 * sz), 1.45, Math.round(baseDmg * 1.32 * scaleDmg), el, Math.round(155 * kbMult));
+            this.applyConeSlashDamage(caster, ang, Math.round(68 * sz), 1.45, Math.round(baseDmg * 1.32 * scaleDmg), el, Math.round(155 * kbMult), { forceCrit: overCrit });
           }
           // Onda de corte elemental da Sinergia da Arma + Mão Secundária!
           if (elSyn) {
@@ -615,32 +898,37 @@ export class GameEngine {
                 synergyFx: synFx,
                 synergyColor: synC1,
                 synergyColor2: synC2,
-                x: sx,
-                y: sy,
+                x: ox,
+                y: oy,
                 vx: Math.cos(ang) * 215,
                 vy: Math.sin(ang) * 215,
                 radius: Math.round(8 * sz),
                 visualScale: sz * 1.05,
                 bouncesLeft: mod.extraBounces,
                 damage: Math.round(baseDmg * 0.55 * scaleDmg),
-                life: 0.75,
+                life: 0.85,
                 knockback: Math.round(85 * kbMult),
+                pierce: true,
+                forceCrit: overCrit,
               })
             );
           }
         };
-        doSlash(angle, 1);
-        for (let ex = 1; ex <= mod.extraCount; ex++) {
-          this.delayedActions.push({
-            timer: ex * 0.14,
-            run: () => {
-              if (caster.alive) doSlash(caster.aimAngle, 0.9);
-            },
-          });
-        }
+        const castAngles = this.getSpreadAngles(angle, mod.extraCount);
+        castAngles.forEach((a, idx) => {
+          if (idx === 0) doSlash(a, 1);
+          else {
+            this.delayedActions.push({
+              timer: idx * 0.14,
+              run: () => {
+                if (caster.alive) doSlash(a, 0.9);
+              },
+            });
+          }
+        });
       } else if (slot === 1) {
         this.audio.playHeal();
-        if (mod.hasOvercharge) {
+        if (overCrit) {
           caster.clearStatus('freeze');
           caster.clearStatus('burn');
           caster.clearStatus('poison');
@@ -650,13 +938,13 @@ export class GameEngine {
           this.dashWithAfterimages(caster, homingPt.x, homingPt.y, 0.72, synC1);
           caster.addStatus('haste', 3.4 * kbMult);
           this.spawnSlashArc(caster.x, caster.y, Math.round(44 * sz), 0, Math.PI * 2, synC1, synC2, Math.round(6 * sz), 0.24);
-          this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(56 * sz), Math.round(baseDmg * 1.15), el, Math.round(95 * kbMult));
+          this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(56 * sz), Math.round(baseDmg * 1.15), el, Math.round(95 * kbMult), { forceCrit: overCrit });
         } else {
           const sh = caster.addShield(Math.round((30 + caster.maxHp * 0.14) * skMult));
           if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, synC1);
           this.dashWithAfterimages(caster, homingPt.x, homingPt.y, 0.64, synC1);
           this.spawnShockwave(caster.x, caster.y, Math.round(58 * sz), synC1, synC2);
-          this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(64 * sz), Math.round(baseDmg * 1.08), el, Math.round(160 * kbMult));
+          this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(64 * sz), Math.round(baseDmg * 1.08), el, Math.round(160 * kbMult), { forceCrit: overCrit });
         }
         if (mod.extraCount > 0) {
           this.delayedActions.push({
@@ -664,7 +952,7 @@ export class GameEngine {
             run: () => {
               if (!caster.alive) return;
               this.spawnShockwave(caster.x, caster.y, Math.round(52 * sz), synC2, '#ffffff');
-              this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(54 * sz), Math.round(baseDmg * 0.75), el2, Math.round(90 * kbMult));
+              this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(54 * sz), Math.round(baseDmg * 0.75), el2, Math.round(90 * kbMult), { forceCrit: overCrit });
             },
           });
         }
@@ -677,8 +965,9 @@ export class GameEngine {
           const sh = caster.addShield(Math.round((26 + caster.maxHp * 0.1) * skMult));
           if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, synC2);
           this.spawnSkyStrike(tx, ty, synC2, synC1, 'pillar', Math.round(34 * sz));
+          this.applyAreaDamageAround(caster, tx, ty, Math.round(56 * sz), Math.round(baseDmg * 1.15), el2, Math.round(125 * kbMult), { forceCrit: overCrit });
         }
-        this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(64 * sz), Math.round(baseDmg * 1.15), el, Math.round(120 * kbMult));
+        this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(64 * sz), Math.round(baseDmg * 1.15), el, Math.round(120 * kbMult), { forceCrit: overCrit });
         const bladeLife = Number((4.5 * kbMult).toFixed(2));
         for (let i = 0; i < bladeCount; i++) {
           this.orbitBlades.push({
@@ -702,13 +991,14 @@ export class GameEngine {
 
     if (cls === 'atirador') {
       const sniper = offKind === 'luneta';
+      const overCrit = mod.hasOvercharge;
       if (slot === 0) {
         this.audio.playCast('luz');
         if (sniper) {
           this.screenShake = Math.max(this.screenShake, 0.09);
           const beamAngles = this.getSpreadAngles(angle, mod.extraCount);
           for (const a of beamAngles) {
-            this.fireBeam(caster, a, Math.round(baseDmg * 1.55), synC1, synC2, Math.round(7 * sz));
+            this.fireBeam(caster, a, Math.round(baseDmg * 1.55), synC1, synC2, Math.round(7 * sz), { forceCrit: overCrit, bonusCritChance: 0.25 });
           }
           this.spawnImpact(sx, sy, 'crit', synC1, synC2, 0.22);
         } else {
@@ -734,13 +1024,15 @@ export class GameEngine {
                 bouncesLeft: mod.extraBounces,
                 damage: Math.round(baseDmg * 0.72),
                 life: 2.1,
+                pierce: true,
+                forceCrit: overCrit,
               })
             );
           }
         }
       } else if (slot === 1) {
         this.audio.playCast('vento');
-        if (mod.hasOvercharge) {
+        if (overCrit) {
           caster.clearStatus('freeze');
           caster.clearStatus('burn');
           caster.clearStatus('poison');
@@ -751,7 +1043,7 @@ export class GameEngine {
         if (sniper) {
           caster.addUltCharge(18);
           for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
-            this.fireBeam(caster, a, Math.round(baseDmg * 1.0), synC1, synC2, Math.round(4 * sz));
+            this.fireBeam(caster, a, Math.round(baseDmg * 1.05), synC1, synC2, Math.round(5 * sz), { forceCrit: overCrit, bonusCritChance: 0.25 });
           }
         } else {
           const fanCount = 3 + mod.extraCount;
@@ -775,6 +1067,8 @@ export class GameEngine {
                 bouncesLeft: mod.extraBounces,
                 damage: Math.round(baseDmg * 0.6),
                 life: 2.0,
+                pierce: true,
+                forceCrit: overCrit,
               })
             );
           }
@@ -784,17 +1078,17 @@ export class GameEngine {
         this.spawnMagicCircle(tx, ty, Math.round(46 * sz), synC1, synC2, 0.9);
         if (sniper) {
           this.spawnSkyStrike(tx, ty, synC1, synC2, 'pillar', Math.round(40 * sz));
-          this.applyAreaDamageAround(caster, tx, ty, Math.round(54 * sz), Math.round(baseDmg * 1.2), el, Math.round(90 * kbMult));
+          this.applyAreaDamageAround(caster, tx, ty, Math.round(54 * sz), Math.round(baseDmg * 1.2), el, Math.round(90 * kbMult), { forceCrit: overCrit, bonusCritChance: 0.25 });
           const bCount = 3 + mod.extraCount;
           for (let i = 0; i < bCount; i++) {
             const o = (i - (bCount - 1) * 0.5) * 0.14;
-            this.fireBeam(caster, angle + o, Math.round(baseDmg * 0.78), i % 2 === 0 ? synC1 : synC2, '#ffffff', Math.round(5 * sz));
+            this.fireBeam(caster, angle + o, Math.round(baseDmg * 0.78), i % 2 === 0 ? synC1 : synC2, '#ffffff', Math.round(5 * sz), { forceCrit: overCrit, bonusCritChance: 0.25 });
           }
         } else {
-          const arrowCount = 8 + mod.extraCount * 3;
+          const arrowCount = 10 + mod.extraCount * 3;
           for (let i = 0; i < arrowCount; i++) {
             this.delayedActions.push({
-              timer: i * 0.085,
+              timer: i * 0.08,
               run: () => {
                 if (!caster.alive) return;
                 const spread = 66 * sz;
@@ -803,7 +1097,7 @@ export class GameEngine {
                 this.spawnSkyStrike(rx, ry, synC1, synC2, 'arrow', Math.round(22 * sz));
                 this.spawnImpact(rx, ry, 'hit', synC1, synC2, 0.2);
                 this.audio.playHit(i % 2 === 0);
-                this.applyAreaDamageAround(caster, rx, ry, Math.round(34 * sz), Math.round(baseDmg * 0.46), i % 2 === 0 ? el : el2, Math.round(35 * kbMult));
+                this.applyAreaDamageAround(caster, rx, ry, Math.round(34 * sz), Math.round(baseDmg * 0.44), i % 2 === 0 ? el : el2, Math.round(35 * kbMult), { forceCrit: overCrit });
               },
             });
           }
@@ -812,8 +1106,9 @@ export class GameEngine {
       return;
     }
 
-    // ASSASSINO — Habilidades de TELEPORTE com cores e animações da Sinergia ativa!
+    // ASSASSINO — Habilidades de TELEPORTE com crítico garantido no Corte em X e Veneno real na Estocada Tóxica!
     const toxic = offKind === 'veneno';
+    const overCrit = mod.hasOvercharge;
     if (slot === 0) {
       const doBlinkSlash = (scaleDmg = 1) => {
         this.audio.playHit(true);
@@ -821,10 +1116,19 @@ export class GameEngine {
         const tpAng = Math.atan2(tgt.y - caster.y, tgt.x - caster.x);
         this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.86, synC1);
         this.spawnSlashArc(tgt.x, tgt.y, Math.round(38 * sz), tpAng - 0.9, tpAng + 0.9, synC1, synC2, Math.round(7 * sz), 0.24);
-        this.spawnSlashArc(tgt.x, tgt.y, Math.round(38 * sz), tpAng + Math.PI - 0.9, tpAng + Math.PI + 0.9, synC2, '#ffffff', Math.round(7 * sz), 0.24);
+        this.spawnSlashArc(tgt.x, tgt.y, Math.round(32 * sz), tpAng - 0.75, tpAng + 0.75, synC2, '#ffffff', Math.round(6 * sz), 0.26);
         this.spawnImpact(tgt.x, tgt.y, 'crit', synC1, synC2, 0.26);
         if (toxic) this.spawnHazard('acid', side, 'veneno', tgt.x, tgt.y, Math.round(26 * sz), 2.6 * kbMult);
-        this.applyAreaDamageAround(caster, tgt.x, tgt.y, Math.round(46 * sz), Math.round(baseDmg * 1.4 * scaleDmg), toxic ? 'veneno' : el, Math.round(75 * kbMult));
+        this.applyAreaDamageAround(
+          caster,
+          tgt.x,
+          tgt.y,
+          Math.round(46 * sz),
+          Math.round(baseDmg * 1.4 * scaleDmg),
+          toxic ? 'veneno' : el,
+          Math.round(75 * kbMult),
+          { forceCrit: !toxic || overCrit, applyStatus: toxic ? 'poison' : undefined }
+        );
       };
       doBlinkSlash(1);
       for (let ex = 1; ex <= mod.extraCount; ex++) {
@@ -841,7 +1145,7 @@ export class GameEngine {
       if (h > 0) this.spawnFloat(caster.x, caster.y - 12, `+${h} HP`, '#56c473');
       caster.clearStatus('freeze');
       caster.clearStatus('burn');
-      if (mod.hasOvercharge) caster.clearStatus('poison');
+      if (toxic || overCrit) caster.clearStatus('poison');
       caster.addStatus('haste', 2.8 * kbMult);
       const dagCount = (toxic ? 2 : 3) + mod.extraCount;
       const dagLife = Number((4.3 * kbMult).toFixed(2));
@@ -869,7 +1173,7 @@ export class GameEngine {
           timer: step * 0.17,
           run: () => {
             if (!caster.alive) return;
-            const tgt = this.findNearestTargetFor(caster) ?? this.projectPointInDirection(caster.x, caster.y, caster.aimAngle, 64);
+            const tgt = this.findNearestTargetFor(caster) ?? this.projectPointInDirection(caster.x, caster.y, angle, 64);
             const dashAng = Math.atan2(tgt.y - caster.y, tgt.x - caster.x);
             this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.88, step % 2 === 0 ? synC1 : synC2);
             this.spawnSlashArc(tgt.x, tgt.y, Math.round(42 * sz), dashAng - 1.1, dashAng + 1.1, synC1, synC2, Math.round(7 * sz), 0.24);
@@ -878,7 +1182,7 @@ export class GameEngine {
             this.audio.playHit(true);
             this.screenShake = Math.max(this.screenShake, 0.09);
             const hitDmg = Math.round(baseDmg * (step === steps - 1 ? 1.02 : 0.68));
-            this.applyAreaDamageAround(caster, tgt.x, tgt.y, Math.round(46 * sz), hitDmg, step % 2 === 0 ? el : el2, Math.round(70 * kbMult));
+            this.applyAreaDamageAround(caster, tgt.x, tgt.y, Math.round(46 * sz), hitDmg, step % 2 === 0 ? el : el2, Math.round(70 * kbMult), { forceCrit: overCrit || step === steps - 1, applyStatus: toxic ? 'poison' : undefined });
             if (step === steps - 1) {
               this.spawnSkyStrike(tgt.x, tgt.y, synC1, synC2, 'pillar', Math.round(32 * sz));
             }
@@ -915,14 +1219,22 @@ export class GameEngine {
     halfConeRad: number,
     dmg: number,
     el: ElementId,
-    knockback: number
+    knockback: number,
+    opts?: { forceCrit?: boolean; bonusCritChance?: number; applyStatus?: 'burn' | 'freeze' | 'poison' | 'wet' }
   ): void {
     if (this.mode === 'coliseum' && this.p2) {
       const opp = caster.side === 'p1' ? this.p2 : this.p1;
       if (opp.alive) {
-        const d = Math.hypot(opp.x - caster.x, opp.y - caster.y);
+        const dx = opp.x - caster.x;
+        const dy = opp.y - caster.y;
+        const d = Math.hypot(dx, dy);
         if (d <= maxDist + opp.radius + 14) {
-          this.damageCaster(caster, opp, el, dmg, knockback, true);
+          let diff = Math.atan2(dy, dx) - dirAngle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          if (Math.abs(diff) <= halfConeRad + 0.25 || d < 32) {
+            this.damageCaster(caster, opp, el, dmg, knockback, true, opts);
+          }
         }
       }
       return;
@@ -941,7 +1253,7 @@ export class GameEngine {
           m.vx += (dx / d) * knockback;
           m.vy += (dy / d) * knockback;
         }
-        this.damageMob(m, dmg, el, true, caster);
+        this.damageMob(m, dmg, el, true, caster, opts);
       }
     }
   }
@@ -962,6 +1274,7 @@ export class GameEngine {
     const kbMult = mod.utilityMult;
     const dmg = Math.max(6, Math.round(caster.scaledPrimaryDamage * 1.15 * skMult));
     const fanAngles = this.getSpreadAngles(angle, mod.extraCount);
+    const overCrit = mod.hasOvercharge;
     this.audio.playCast(el);
 
     if (el === 'fogo') {
@@ -971,9 +1284,9 @@ export class GameEngine {
           timer: i * 0.14,
           run: () => {
             if (!caster.alive) return;
-            const pt = i === 0 ? { x: tx, y: ty } : this.projectPointInDirection(caster.x, caster.y, caster.aimAngle + (i % 2 === 0 ? -0.25 : 0.25), 76 + i * 16);
+            const pt = i === 0 ? { x: tx, y: ty } : this.projectPointInDirection(caster.x, caster.y, angle + (i % 2 === 0 ? -0.24 : 0.24), 76 + i * 16);
             this.spawnSkyStrike(pt.x, pt.y, '#e43b44', '#feae34', 'meteor', Math.round(26 * sz));
-            this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(42 * sz), dmg, 'fogo', Math.round(65 * kbMult));
+            this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(42 * sz), dmg, 'fogo', Math.round(65 * kbMult), { forceCrit: overCrit, applyStatus: 'burn' });
           },
         });
       }
@@ -994,19 +1307,22 @@ export class GameEngine {
             damage: dmg,
             life: 2.3,
             knockback: Math.round(120 * kbMult),
+            forceCrit: overCrit,
           })
         );
       }
     } else if (el === 'terra') {
-      caster.addShield(Math.round((16 + caster.maxHp * 0.05) * skMult));
+      const sh = caster.addShield(Math.round((16 + caster.maxHp * 0.05) * skMult));
+      if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, '#e4a672');
       const count = 1 + mod.extraCount;
       for (let i = 0; i < count; i++) {
-        const pt = i === 0 ? { x: tx, y: ty } : this.projectPointInDirection(caster.x, caster.y, angle + (i % 2 === 0 ? -0.35 : 0.35), 72 + i * 14);
+        const pt = i === 0 ? { x: tx, y: ty } : this.projectPointInDirection(caster.x, caster.y, angle + (i % 2 === 0 ? -0.32 : 0.32), 72 + i * 14);
         this.spawnShockwave(pt.x, pt.y, Math.round(38 * sz), '#e4a672', '#ffffff');
-        this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(46 * sz), dmg, 'terra', Math.round(90 * kbMult));
+        this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(46 * sz), dmg, 'terra', Math.round(90 * kbMult), { forceCrit: overCrit });
       }
     } else if (el === 'vento') {
       this.spawnSlashArc(caster.x, caster.y, Math.round(46 * sz), angle - 1.0, angle + 1.0, '#63c74d', '#ffffff', Math.round(6 * sz), 0.24);
+      this.applyConeSlashDamage(caster, angle, Math.round(52 * sz), 1.05, Math.round(dmg * 0.55), 'vento', Math.round(60 * kbMult), { forceCrit: overCrit });
       for (const a of fanAngles) {
         this.projectiles.push(
           new SpellProjectile({
@@ -1022,16 +1338,17 @@ export class GameEngine {
             damage: Math.round(dmg * 0.9),
             life: 2.3,
             bouncesLeft: 2 + mod.extraBounces,
+            forceCrit: overCrit,
           })
         );
       }
     } else if (el === 'raio') {
       for (const a of fanAngles) {
-        this.fireDirectionalLightning(caster, a, dmg, mod.hasOvercharge);
+        this.fireDirectionalLightning(caster, a, dmg, overCrit, undefined, undefined, overCrit);
       }
     } else if (el === 'luz') {
       for (const a of fanAngles) {
-        this.fireBeam(caster, a, dmg, '#ffcd75', '#ffffff', Math.round(5 * sz));
+        this.fireBeam(caster, a, dmg, '#ffcd75', '#ffffff', Math.round(5 * sz), { forceCrit: overCrit });
       }
     } else if (el === 'sombra') {
       const count = 1 + mod.extraCount;
@@ -1040,10 +1357,11 @@ export class GameEngine {
           timer: i * 0.13,
           run: () => {
             if (!caster.alive) return;
-            const pt = i === 0 ? { x: tx, y: ty } : this.projectPointInDirection(caster.x, caster.y, caster.aimAngle, 74);
-            this.spawnSlashArc(pt.x, pt.y, Math.round(36 * sz), caster.aimAngle - 1.1, caster.aimAngle + 1.1, '#b567d4', '#f2b8ff', Math.round(6 * sz), 0.26);
-            this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(44 * sz), dmg, 'sombra', Math.round(55 * kbMult));
-            caster.heal(Math.max(2, Math.round(dmg * 0.22)));
+            const pt = i === 0 ? { x: tx, y: ty } : this.projectPointInDirection(caster.x, caster.y, angle + (i % 2 === 0 ? -0.22 : 0.22), 74);
+            this.spawnSlashArc(pt.x, pt.y, Math.round(36 * sz), angle - 1.1, angle + 1.1, '#b567d4', '#f2b8ff', Math.round(6 * sz), 0.26);
+            this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(44 * sz), dmg, 'sombra', Math.round(55 * kbMult), { forceCrit: overCrit });
+            const h = caster.heal(Math.max(2, Math.round(dmg * 0.22)));
+            if (h > 0) this.spawnFloat(caster.x, caster.y - 12, `+${h} HP`, '#d182ff');
           },
         });
       }
@@ -1063,6 +1381,8 @@ export class GameEngine {
             bouncesLeft: mod.extraBounces,
             damage: dmg,
             life: 2.3,
+            shieldShredMult: 1.5,
+            forceCrit: overCrit,
           })
         );
       }
@@ -1664,11 +1984,13 @@ export class GameEngine {
     const sz = mod.sizeMult;
     const kbMult = mod.utilityMult;
     const dmg = Math.max(8, Math.round(caster.scaledPrimaryDamage * 1.38 * skMult));
+    const overCrit = mod.hasOvercharge;
     this.audio.playCast(el);
     this.screenShake = Math.max(this.screenShake, 0.09);
 
     if (el === 'fogo') {
       this.spawnSlashArc(caster.x, caster.y, Math.round(48 * sz), angle - 1.2, angle + 1.2, '#feae34', '#ffffff', Math.round(6 * sz), 0.28);
+      this.applyConeSlashDamage(caster, angle, Math.round(58 * sz), 1.25, Math.round(dmg * 0.65), 'fogo', Math.round(75 * kbMult), { forceCrit: overCrit, applyStatus: 'burn' });
       for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
         this.projectiles.push(
           new SpellProjectile({
@@ -1684,6 +2006,7 @@ export class GameEngine {
             bouncesLeft: mod.extraBounces,
             damage: dmg,
             life: 2.4,
+            forceCrit: overCrit,
           })
         );
       }
@@ -1694,21 +2017,15 @@ export class GameEngine {
           timer: i * 0.2,
           run: () => {
             if (!caster.alive) return;
-            const pt = this.projectPointInDirection(caster.x, caster.y, caster.aimAngle, 58 + i * 20);
+            const pt = this.projectPointInDirection(caster.x, caster.y, angle, 58 + i * 20);
             this.spawnSkyStrike(pt.x, pt.y, '#0095e9', '#73eff7', 'ice', Math.round(28 * sz));
-            this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(38 * sz), Math.round(dmg * 0.52), 'agua', Math.round(30 * kbMult));
-            if (side === 'p1') {
-              for (const m of this.mobs) {
-                if (m.hp > 0 && Math.hypot(m.x - pt.x, m.y - pt.y) <= Math.round(38 * sz) + m.radius) {
-                  this.addMobStatus(m, 'freeze', 1.2 * kbMult);
-                }
-              }
-            }
+            this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(38 * sz), Math.round(dmg * 0.52), 'agua', Math.round(30 * kbMult), { forceCrit: overCrit, applyStatus: 'freeze' });
           },
         });
       }
     } else if (el === 'terra') {
-      caster.addShield(Math.round((28 + caster.maxHp * 0.08) * skMult));
+      const sh = caster.addShield(Math.round((28 + caster.maxHp * 0.08) * skMult));
+      if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, '#2ce8f5');
       const cnt = 2 + mod.extraCount;
       const orbLife = Number((5.0 * kbMult).toFixed(2));
       for (let i = 0; i < cnt; i++) {
@@ -1729,16 +2046,38 @@ export class GameEngine {
       }
     } else if (el === 'vento') {
       this.spawnHazard('gravity', side, 'vento', tx, ty, Math.round(30 * sz), 2.8 * kbMult);
-      this.spawnSlashArc(tx, ty, Math.round(38 * sz), 0, Math.PI, '#7cf0a8', '#ffffff', Math.round(5 * sz), 0.26);
-      this.applyAreaDamageAround(caster, tx, ty, Math.round(46 * sz), Math.round(dmg * 0.8), 'vento', Math.round(-65 * kbMult));
+      this.spawnSlashArc(tx, ty, Math.round(38 * sz), 0, Math.PI * 2, '#7cf0a8', '#ffffff', Math.round(5 * sz), 0.26);
+      this.applyAreaDamageAround(caster, tx, ty, Math.round(46 * sz), Math.round(dmg * 0.8), 'vento', Math.round(-65 * kbMult), { forceCrit: overCrit });
+      const blades = 2 + mod.extraCount;
+      for (let i = 0; i < blades; i++) {
+        const o = (i - (blades - 1) * 0.5) * 0.24;
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: side,
+            element: 'vento',
+            style: 'wind_blade',
+            x: sx,
+            y: sy,
+            vx: Math.cos(angle + o) * 245,
+            vy: Math.sin(angle + o) * 245,
+            radius: Math.round(7 * sz),
+            visualScale: sz,
+            bouncesLeft: 2 + mod.extraBounces,
+            damage: Math.round(dmg * 0.55),
+            life: 2.1,
+            forceCrit: overCrit,
+          })
+        );
+      }
     } else if (el === 'raio') {
       const cnt = 3 + mod.extraCount;
       for (let i = 0; i < cnt; i++) {
         this.delayedActions.push({
-          timer: i * 0.22,
+          timer: i * 0.2,
           run: () => {
             if (!caster.alive) return;
-            this.fireDirectionalLightning(caster, caster.aimAngle, Math.round(dmg * 0.56), true);
+            const o = (i - (cnt - 1) * 0.5) * 0.14;
+            this.fireDirectionalLightning(caster, angle + o, Math.round(dmg * 0.58), true, undefined, undefined, overCrit, 0.45);
           },
         });
       }
@@ -1751,13 +2090,16 @@ export class GameEngine {
           timer: i * 0.16,
           run: () => {
             if (!caster.alive) return;
-            const pt = i === 0 ? { x: tx, y: ty } : this.projectPointInDirection(caster.x, caster.y, caster.aimAngle, 74);
+            const pt = i === 0 ? { x: tx, y: ty } : this.projectPointInDirection(caster.x, caster.y, angle + (i % 2 === 0 ? -0.22 : 0.22), 74);
             this.spawnSkyStrike(pt.x, pt.y, '#ffcd75', '#ffffff', 'pillar', Math.round(34 * sz));
-            this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(48 * sz), dmg, 'luz', Math.round(50 * kbMult));
+            this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(48 * sz), dmg, 'luz', Math.round(50 * kbMult), { forceCrit: overCrit });
           },
         });
       }
     } else if (el === 'sombra') {
+      this.spawnHazard('gravity', side, 'sombra', tx, ty, Math.round(30 * sz), 2.8 * kbMult);
+      const h = caster.heal(Math.round(caster.maxHp * 0.08 * skMult));
+      if (h > 0) this.spawnFloat(caster.x, caster.y - 12, `+${h} HP`, '#d182ff');
       for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
         this.projectiles.push(
           new SpellProjectile({
@@ -1773,6 +2115,7 @@ export class GameEngine {
             bouncesLeft: mod.extraBounces,
             damage: dmg,
             life: 2.8,
+            forceCrit: overCrit,
           })
         );
       }
@@ -1795,6 +2138,7 @@ export class GameEngine {
             bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.6),
             life: 2.3,
+            forceCrit: overCrit,
           })
         );
       }
@@ -1808,19 +2152,20 @@ export class GameEngine {
     range: number,
     dmg: number,
     el: ElementId,
-    kb: number
+    kb: number,
+    opts?: { forceCrit?: boolean; bonusCritChance?: number; applyStatus?: 'burn' | 'freeze' | 'poison' | 'wet' }
   ): void {
     if (this.mode === 'coliseum' && this.p2) {
       const opp = caster.side === 'p1' ? this.p2 : this.p1;
       if (opp.alive && Math.hypot(opp.x - cx, opp.y - cy) <= range + opp.radius) {
-        this.damageCaster(caster, opp, el, dmg, kb, false);
+        this.damageCaster(caster, opp, el, dmg, kb, false, opts);
       }
       return;
     }
     if (caster.side !== 'p1') return;
     for (const m of [...this.mobs]) {
       if (m.hp > 0 && Math.hypot(m.x - cx, m.y - cy) <= range + m.radius) {
-        this.damageMob(m, dmg, el, false, caster);
+        this.damageMob(m, dmg, el, false, caster, opts);
       }
     }
   }
@@ -2239,15 +2584,36 @@ export class GameEngine {
 
     if (this.respawnTimer > 0) {
       this.respawnTimer -= clamped;
+      this.deathAnimTimer = Math.max(0, this.deathAnimTimer - clamped);
+      // Partículas espectrais subindo enquanto o herói desintegra
+      if (this.deathAnimTimer > 0.35 && Math.random() < 0.45) {
+        this.particles.push({
+          x: this.deathX + (Math.random() - 0.5) * 18,
+          y: this.deathY + (Math.random() - 0.5) * 14,
+          vx: (Math.random() - 0.5) * 26,
+          vy: -22 - Math.random() * 34,
+          color: Math.random() < 0.5 ? '#e43b44' : '#ffe07d',
+          size: Math.random() < 0.6 ? 2 : 1,
+          life: 0.42,
+          maxLife: 0.42,
+          shape: 'diamond',
+        });
+      }
       if (this.respawnTimer <= 0) {
+        this.deathAnimTimer = 0;
         this.p1.fullRestore();
         this.p1.x = ARENA_W * 0.5;
         this.p1.y = ARENA_H - 64;
-        this.spawnShockwave(this.p1.x, this.p1.y, 40, '#73eff7', '#ffffff');
-        this.waveInFloor = 1;
-        this.audio.setIntenseMode(false);
+        this.spawnMagicCircle(this.p1.x, this.p1.y, 44, '#ffe07d', '#73eff7', 0.6);
+        this.spawnShockwave(this.p1.x, this.p1.y, 42, '#ffe07d', '#ffffff');
+        this.spawnBurst(this.p1.x, this.p1.y, '#ffe07d', '#73eff7', 16);
+        this.audio.playHeal();
+        this.waveInFloor = this.deathNextWave;
+        this.audio.setIntenseMode(this.waveInFloor === 4);
         this.mobs = [];
         this.projectiles = [];
+        this.hazards = [];
+        this.orbitBlades = [];
         this.spawnFarmWave();
       }
       return;
@@ -2500,15 +2866,31 @@ export class GameEngine {
   }
 
   private handleFarmPlayerDeath(): void {
-    this.respawnTimer = 1.35;
-    this.screenShake = 0.26;
-    this.spawnShockwave(this.p1.x, this.p1.y, 44, '#e43b44', '#ffffff');
-    const back = this.store.stepBackFloorOnDefeat();
-    if (back.steppedBack) {
-      this.showBanner(`DERROTADO · RECUANDO P/ A${back.newFloor}`, '#e45c5c', 1.5);
-      this.callbacks.onLootNotify?.(`Masmorra forte demais! Recuando p/ Andar ${back.newFloor} para evoluir.`);
+    const prevRoom = Math.max(1, this.waveInFloor - 1);
+    this.deathNextWave = prevRoom;
+    this.deathAnimMax = 1.65;
+    this.respawnTimer = this.deathAnimMax;
+    this.deathAnimTimer = this.deathAnimMax;
+    this.deathX = this.p1.x;
+    this.deathY = this.p1.y;
+    this.koSlowMoTimer = 0.45;
+    this.screenShake = 0.34;
+    this.audio.playKO();
+    this.audio.setIntenseMode(false);
+    this.orbitBlades = [];
+
+    // Explosão dramática de fragmentos e alma ao cair na arena
+    this.spawnImpact(this.deathX, this.deathY, 'burst', '#e43b44', '#ffe07d', 0.42);
+    this.spawnShockwave(this.deathX, this.deathY, 52, '#e43b44', '#ffffff');
+    this.spawnShockwave(this.deathX, this.deathY, 32, '#2d1216', '#e43b44');
+    this.spawnBurst(this.deathX, this.deathY, '#e43b44', '#ffe07d', 26);
+    this.spawnFloat(this.deathX, this.deathY - 16, 'VOCÊ CAIU!', '#ff5c66', true);
+
+    if (prevRoom < this.waveInFloor) {
+      this.showBanner(`DERROTADO · SALA ${prevRoom}/4`, '#e44545', 1.6);
+      this.callbacks.onLootNotify?.(`Você caiu! Retornando para a Sala ${prevRoom}/4 do Andar ${this.store.data.floor}.`);
     } else {
-      this.showBanner('RECONJURANDO NO ANDAR 1', '#dfbe82', 1.2);
+      this.showBanner(`DERROTADO · SALA 1/4`, '#e44545', 1.5);
     }
   }
 
@@ -3285,7 +3667,9 @@ export class GameEngine {
     damage: number,
     isUlt: boolean,
     customColor?: string,
-    customCore?: string
+    customCore?: string,
+    forceCrit = false,
+    bonusCritChance = 0
   ): void {
     const length = 260;
     const x2 = caster.x + Math.cos(angle) * length;
@@ -3312,15 +3696,16 @@ export class GameEngine {
     this.audio.playCast('raio');
 
     const hitPad = isUlt ? 11 : 9;
+    const opts = { forceCrit, bonusCritChance };
     if (this.mode === 'coliseum' && this.p2) {
       const opp = caster.side === 'p1' ? this.p2 : this.p1;
       if (opp.alive && this.distPointToSegment(opp.x, opp.y, caster.x, caster.y, x2, y2) <= opp.radius + hitPad) {
-        this.damageCaster(caster, opp, 'raio', damage, 65, isUlt);
+        this.damageCaster(caster, opp, 'raio', damage, 65, isUlt, opts);
       }
     } else {
       for (const m of [...this.mobs]) {
         if (m.hp > 0 && this.distPointToSegment(m.x, m.y, caster.x, caster.y, x2, y2) <= m.radius + hitPad) {
-          this.damageMob(m, damage, 'raio', isUlt, caster);
+          this.damageMob(m, damage, 'raio', isUlt, caster, opts);
         }
       }
     }
@@ -3360,7 +3745,8 @@ export class GameEngine {
     damage: number,
     color: string,
     coreColor: string,
-    width: number
+    width: number,
+    opts?: { forceCrit?: boolean; bonusCritChance?: number }
   ): void {
     const x2 = caster.x + Math.cos(angle) * 340;
     const y2 = caster.y + Math.sin(angle) * 340;
@@ -3377,12 +3763,12 @@ export class GameEngine {
     if (this.mode === 'coliseum' && this.p2) {
       const opp = caster.side === 'p1' ? this.p2 : this.p1;
       if (opp.alive && hitDist(opp.x, opp.y) <= opp.radius + width + 4) {
-        this.damageCaster(caster, opp, 'luz', damage, 55, false);
+        this.damageCaster(caster, opp, 'luz', damage, 55, false, opts);
       }
     } else {
       for (const m of [...this.mobs]) {
         if (m.hp > 0 && hitDist(m.x, m.y) <= m.radius + width + 4) {
-          this.damageMob(m, damage, 'luz', false, caster);
+          this.damageMob(m, damage, 'luz', false, caster, opts);
         }
       }
     }
@@ -3449,27 +3835,32 @@ export class GameEngine {
 
       if (p.owner === 'p1') {
         if (this.mode === 'coliseum' && this.p2?.alive) {
-          if (Math.hypot(this.p2.x - p.x, this.p2.y - p.y) <= this.p2.radius + p.radius) {
+          if (!p.hitTargetIds.has('p2') && Math.hypot(this.p2.x - p.x, this.p2.y - p.y) <= this.p2.radius + p.radius) {
+            p.hitTargetIds.add('p2');
             this.onSpellHitCaster(p, this.p1, this.p2);
-            this.projectiles.splice(i, 1);
-            continue;
+            if (!p.pierce) {
+              this.projectiles.splice(i, 1);
+              continue;
+            }
           }
         } else {
           let hit = false;
           for (const m of [...this.mobs]) {
-            if (m.hp > 0 && Math.hypot(m.x - p.x, m.y - p.y) <= m.radius + p.radius) {
+            if (m.hp > 0 && !p.hitTargetIds.has(m.id) && Math.hypot(m.x - p.x, m.y - p.y) <= m.radius + p.radius) {
+              p.hitTargetIds.add(m.id);
               this.onSpellHitMob(p, m);
               hit = true;
-              break;
+              if (!p.pierce) break;
             }
           }
-          if (hit) {
+          if (hit && !p.pierce) {
             this.projectiles.splice(i, 1);
             continue;
           }
         }
       } else {
-        if (this.p1.alive && Math.hypot(this.p1.x - p.x, this.p1.y - p.y) <= this.p1.radius + p.radius) {
+        if (this.p1.alive && !p.hitTargetIds.has('p1') && Math.hypot(this.p1.x - p.x, this.p1.y - p.y) <= this.p1.radius + p.radius) {
+          p.hitTargetIds.add('p1');
           if (this.mode === 'coliseum' && this.p2) {
             this.onSpellHitCaster(p, this.p2, this.p1);
           } else {
@@ -3477,8 +3868,10 @@ export class GameEngine {
             this.spawnFloat(this.p1.x, this.p1.y - 14, `-${p.damage}`, '#f6757a');
             if (res.defeated) this.handleFarmPlayerDeath();
           }
-          this.projectiles.splice(i, 1);
-          continue;
+          if (!p.pierce) {
+            this.projectiles.splice(i, 1);
+            continue;
+          }
         }
       }
     }
@@ -3495,21 +3888,39 @@ export class GameEngine {
       p.isUltimate ? 0.28 : 0.2
     );
 
-    this.damageMob(mob, p.damage, p.element, p.isUltimate, this.p1);
+    this.damageMob(mob, p.damage, p.element, p.isUltimate, this.p1, {
+      forceCrit: p.forceCrit,
+      bonusCritChance: p.bonusCritChance,
+      shieldShredMult: p.shieldShredMult,
+    });
+
+    if (p.aoeBlastRadius > 0) {
+      this.spawnShockwave(p.x, p.y, p.aoeBlastRadius, p.synergyColor ?? pal.light, p.synergyColor2 ?? '#ffffff');
+      for (const other of [...this.mobs]) {
+        if (other.id !== mob.id && other.hp > 0 && Math.hypot(other.x - p.x, other.y - p.y) <= p.aoeBlastRadius + other.radius) {
+          this.damageMob(other, Math.round(p.damage * 0.65), p.element, false, this.p1, {
+            forceCrit: p.forceCrit,
+            bonusCritChance: p.bonusCritChance,
+          });
+        }
+      }
+    }
 
     if (p.style === 'fireball' || p.style === 'plasma_orb') {
-      this.addMobStatus(mob, 'burn', 2.4);
+      this.addMobStatus(mob, 'burn', 2.6);
       this.spawnHazard('fire', 'p1', 'fogo', mob.x, mob.y, 24, 2.8);
+    } else if (p.style === 'water_wave') {
+      this.addMobStatus(mob, 'wet', 3.0);
     } else if (p.style === 'ice_shard') {
       this.addMobStatus(mob, 'freeze', 1.4);
     } else if (p.style === 'acid_glob' || p.style === 'spore_pod') {
-      this.addMobStatus(mob, 'poison', 2.6);
+      this.addMobStatus(mob, 'poison', 2.8);
       this.spawnHazard('acid', 'p1', 'veneno', mob.x, mob.y, 24, 3.0);
     } else if (p.style === 'singularity') {
       this.spawnShockwave(p.x, p.y, 50, '#d16ba5', '#4a235a');
       for (const other of [...this.mobs]) {
         if (other.id !== mob.id && Math.hypot(other.x - p.x, other.y - p.y) < 58) {
-          this.damageMob(other, Math.round(p.damage * 0.7), 'sombra', true, this.p1);
+          this.damageMob(other, Math.round(p.damage * 0.7), 'sombra', true, this.p1, { forceCrit: p.forceCrit });
         }
       }
     }
@@ -3521,22 +3932,37 @@ export class GameEngine {
     else mob.statuses.push({ kind, duration: dur, tickTimer: 0.65, stacks: 1 });
   }
 
-  private damageMob(mob: MobEntity, rawDmg: number, el: ElementId, isUlt: boolean, caster?: CasterBall): void {
+  private damageMob(
+    mob: MobEntity,
+    rawDmg: number,
+    el: ElementId,
+    isUlt: boolean,
+    caster?: CasterBall,
+    opts?: { forceCrit?: boolean; bonusCritChance?: number; applyStatus?: 'burn' | 'freeze' | 'poison' | 'wet'; shieldShredMult?: number }
+  ): void {
     if (mob.hp <= 0) return;
     const counter = evaluateCounter(el, mob.element);
-    const isCrit = caster ? Math.random() < caster.loadout.critChance : false;
-    const dmg = Math.max(1, Math.round(rawDmg * counter.multiplier * (isCrit ? 1.55 : 1.0)));
+    const critChance = (caster?.loadout.critChance ?? 0) + (opts?.bonusCritChance ?? 0);
+    const critMult = caster?.loadout.critDamageMult ?? 1.65;
+    const isCrit = Boolean(opts?.forceCrit) || (caster ? Math.random() < critChance : false);
+    const dmg = Math.max(1, Math.round(rawDmg * counter.multiplier * (isCrit ? critMult : 1.0)));
 
     let rem = dmg;
     if (!counter.ignoreShield && mob.shield > 0) {
-      const sh = Math.min(mob.shield, rem);
+      const shred = opts?.shieldShredMult ?? 1.0;
+      const shHit = Math.round(rem * shred);
+      const sh = Math.min(mob.shield, shHit);
       mob.shield -= sh;
-      rem -= sh;
+      rem = Math.max(0, Math.round((shHit - sh) / shred));
     }
     mob.hp -= rem;
-    mob.hitFlash = 0.14;
-    mob.scaleX = 1.24;
-    mob.scaleY = 0.78;
+    mob.hitFlash = isCrit ? 0.19 : 0.14;
+    mob.scaleX = isCrit ? 1.32 : 1.24;
+    mob.scaleY = isCrit ? 0.7 : 0.78;
+
+    if (opts?.applyStatus && mob.hp > 0) {
+      this.addMobStatus(mob, opts.applyStatus, opts.applyStatus === 'freeze' ? 1.3 : 2.6);
+    }
 
     if (caster && caster.loadout.lifesteal > 0) {
       caster.heal(Math.max(1, Math.round(dmg * caster.loadout.lifesteal)));
@@ -3544,9 +3970,18 @@ export class GameEngine {
 
     this.audio.playHit(isCrit || isUlt);
     if (isCrit) {
-      this.spawnImpact(mob.x, mob.y, 'crit', '#fee761', '#ffffff', 0.24);
+      this.spawnImpact(mob.x, mob.y, 'crit', '#ffe761', '#ffffff', 0.28);
+      this.spawnShockwave(mob.x, mob.y, 20, '#ffe761', '#ff7b3a');
+      this.spawnBurst(mob.x, mob.y, '#ffe761', '#ff7b3a', 10);
+      this.screenShake = Math.max(this.screenShake, 0.08);
     }
-    this.spawnFloat(mob.x, mob.y - mob.radius - 4, isCrit ? `${dmg}!` : `-${dmg}`, isCrit ? '#fee761' : '#ffffff', isCrit || isUlt);
+    this.spawnFloat(
+      mob.x,
+      mob.y - mob.radius - 4,
+      isCrit ? `CRIT -${dmg}!` : `-${dmg}`,
+      isCrit ? '#ffe761' : '#ffffff',
+      isCrit || isUlt
+    );
 
     if (caster && caster.side === 'p1' && mob.hp > 0 && !mob.isGemMob) {
       this.maybeTriggerSynergyProc(caster, mob.x, mob.y, dmg, mob);
@@ -3644,7 +4079,11 @@ export class GameEngine {
       p.synergyColor2 ?? pal.highlight,
       p.isUltimate ? 0.28 : 0.2
     );
-    this.damageCaster(attacker, target, p.element, p.damage, p.knockback, p.isUltimate);
+    this.damageCaster(attacker, target, p.element, p.damage, p.knockback, p.isUltimate, {
+      forceCrit: p.forceCrit,
+      bonusCritChance: p.bonusCritChance,
+      shieldShredMult: p.shieldShredMult,
+    });
 
     if (p.style === 'fireball' || p.style === 'plasma_orb') {
       target.addStatus('burn', 2.4);
@@ -3666,12 +4105,19 @@ export class GameEngine {
     el: ElementId,
     rawDmg: number,
     kb: number,
-    isUlt: boolean
+    isUlt: boolean,
+    opts?: { forceCrit?: boolean; bonusCritChance?: number; applyStatus?: 'burn' | 'freeze' | 'poison' | 'wet'; shieldShredMult?: number }
   ): void {
     const counter = evaluateCounter(el, target.elementId, target.hasStatus('wet'));
-    const isCrit = Math.random() < attacker.loadout.critChance;
-    const dmg = Math.max(1, Math.round(rawDmg * counter.multiplier * (isCrit ? 1.5 : 1.0)));
-    const res = target.takeDamage(dmg, counter.ignoreShield);
+    const critChance = attacker.loadout.critChance + (opts?.bonusCritChance ?? 0);
+    const critMult = attacker.loadout.critDamageMult ?? 1.65;
+    const isCrit = Boolean(opts?.forceCrit) || Math.random() < critChance;
+    const dmg = Math.max(1, Math.round(rawDmg * counter.multiplier * (isCrit ? critMult : 1.0)));
+    const res = target.takeDamage(dmg, counter.ignoreShield || (opts?.shieldShredMult ?? 1) > 1.25);
+
+    if (opts?.applyStatus && !res.defeated) {
+      target.addStatus(opts.applyStatus, opts.applyStatus === 'freeze' ? 1.2 : 2.6);
+    }
 
     if (attacker.loadout.lifesteal > 0 && res.totalLost > 0) {
       attacker.heal(Math.max(1, Math.round(res.totalLost * attacker.loadout.lifesteal)));
@@ -3684,9 +4130,14 @@ export class GameEngine {
       target.vx += (dx / dist) * (kb / target.mass);
       target.vy += (dy / dist) * (kb / target.mass);
     }
-    target.triggerSquash(dx / dist, dy / dist, isUlt || isCrit ? 0.3 : 0.2);
+    target.triggerSquash(dx / dist, dy / dist, isUlt || isCrit ? 0.32 : 0.2);
 
     this.audio.playHit(isCrit || isUlt || counter.multiplier >= 1.35);
+    if (isCrit) {
+      this.spawnImpact(target.x, target.y, 'crit', '#ffe761', '#ffffff', 0.28);
+      this.spawnShockwave(target.x, target.y, 24, '#ffe761', '#ff7b3a');
+      this.spawnBurst(target.x, target.y, '#ffe761', '#ff7b3a', 10);
+    }
     if (isUlt || isCrit) {
       this.hitStopTimer = 0.036;
       this.screenShake = Math.max(this.screenShake, 0.15);
@@ -3696,7 +4147,7 @@ export class GameEngine {
       target.x,
       target.y - 16,
       isCrit ? `CRIT -${dmg}!` : `-${dmg}`,
-      isCrit || counter.multiplier >= 1.35 ? '#fee761' : '#ffffff',
+      isCrit || counter.multiplier >= 1.35 ? '#ffe761' : '#ffffff',
       isCrit || isUlt
     );
 

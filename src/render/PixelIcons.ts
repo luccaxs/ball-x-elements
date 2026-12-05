@@ -503,6 +503,44 @@ const MAT_KATANA: string[] = [
   '................',
 ];
 
+const MAT_SABRE: string[] = [
+  '...........kkk..',
+  '.........kk3w2k.',
+  '........k3w321k.',
+  '.......k3w2210k.',
+  '.......k32210k..',
+  '......k32210k...',
+  '.....k32110k....',
+  '....k2210kk.....',
+  '...kgg10k.......',
+  '..kbbggk........',
+  '.kbb0kggk.......',
+  '.kgg0k.kk.......',
+  '..kkk...........',
+  '................',
+  '................',
+  '................',
+];
+
+const MAT_HALBERD: string[] = [
+  '............kk..',
+  '...........k3wk.',
+  '........kkk321k.',
+  '.......k3w2210k.',
+  '......k322110k..',
+  '......k2210b0k..',
+  '.......kk10bkk..',
+  '........kbb0k...',
+  '.......kbb0k....',
+  '......kbb0k.....',
+  '.....kbb0k......',
+  '....kbb0k.......',
+  '...kbb0k........',
+  '..kbb0k.........',
+  '.kgg0k..........',
+  '..kkk...........',
+];
+
 const MAT_CLUB: string[] = [
   '........kkkk....',
   '.......k3210k...',
@@ -1421,11 +1459,15 @@ export function getItemIconUrl(item: {
     const mat =
       arch === 'espada_grande'
         ? MAT_GREATSWORD
-        : arch === 'sabre' || arch === 'katana'
+        : arch === 'sabre'
+        ? MAT_SABRE
+        : arch === 'katana'
         ? MAT_KATANA
         : arch === 'clava'
         ? MAT_CLUB
-        : arch === 'alabarda' || arch === 'machado'
+        : arch === 'alabarda'
+        ? MAT_HALBERD
+        : arch === 'machado'
         ? MAT_AXE
         : arch === 'pistola'
         ? MAT_PISTOL
@@ -1766,4 +1808,144 @@ export function skinIco(skin: HeroSkinId, size = 28, clsName = ''): string {
 
 export function slotPlaceholderIco(slot: EquipSlot, size = 24, cls = ''): string {
   return imgTag(getSlotPlaceholderUrl(slot), size, cls);
+}
+
+// === SPRITE CANVAS DE ARMA/OFFHAND IDÊNTICO AO ÍCONE DO INVENTÁRIO (16×16 PIXEL ART) ===
+
+export interface WeaponIconSprite {
+  canvas: HTMLCanvasElement;
+  orientRad: number;
+  isLong: boolean;
+}
+
+const WEAPON_CANVAS_CACHE = new Map<string, WeaponIconSprite>();
+
+function renderMatrixToCanvas(rows: string[], palette: PaletteMap): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 16;
+  const ctx = c.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  for (let y = 0; y < 16; y++) {
+    const row = rows[y] ?? '';
+    for (let x = 0; x < 16; x++) {
+      const ch = row[x];
+      if (!ch || ch === '.') continue;
+      const col = palette[ch];
+      if (!col) continue;
+      ctx.fillStyle = col;
+      ctx.fillRect(x, y, 1, 1);
+    }
+  }
+  return c;
+}
+
+export function getWeaponIconSprite(opts: {
+  slot: 'weapon' | 'grimoire';
+  element: ElementId;
+  archetype?: WeaponArchetype;
+  offhandKind?: OffhandKind;
+}): WeaponIconSprite {
+  const el = opts.element;
+  const key =
+    opts.slot === 'grimoire'
+      ? `sp_off_${opts.offhandKind ?? 'grimorio'}_${el}`
+      : `sp_wpn_${opts.archetype ?? 'cajado'}_${el}`;
+  const cached = WEAPON_CANVAS_CACHE.get(key);
+  if (cached) return cached;
+
+  const p = ELEM_PAL[el];
+  const pal = tonePal(p.d, p.m, p.l, p.h);
+
+  let mat: string[];
+  let orientRad = Math.PI / 4;
+  let isLong = true;
+
+  if (opts.slot === 'grimoire') {
+    const ok = opts.offhandKind ?? 'grimorio';
+    if (ok === 'escudo') {
+      mat = MAT_SK_SHIELD;
+      orientRad = 0;
+      isLong = false;
+    } else if (ok === 'espada_sec') {
+      mat = MAT_SWORD_SINGLE;
+      orientRad = Math.PI / 4;
+      isLong = true;
+    } else if (ok === 'aljava') {
+      mat = MAT_QUIVER;
+      orientRad = 0;
+      isLong = false;
+    } else if (ok === 'luneta') {
+      mat = MAT_SCOPE;
+      orientRad = 0;
+      isLong = false;
+    } else if (ok === 'adaga_sec') {
+      mat = MAT_DAGGER;
+      orientRad = Math.PI / 4;
+      isLong = true;
+    } else if (ok === 'veneno') {
+      mat = MAT_SK_ACID;
+      orientRad = 0;
+      isLong = false;
+    } else {
+      mat = MAT_GRIMOIRE;
+      orientRad = 0;
+      isLong = false;
+    }
+  } else {
+    const arch = opts.archetype ?? 'cajado';
+    if (arch === 'espada_grande') {
+      mat = MAT_GREATSWORD;
+    } else if (arch === 'sabre') {
+      mat = MAT_SABRE;
+    } else if (arch === 'katana') {
+      mat = MAT_KATANA;
+    } else if (arch === 'clava') {
+      mat = MAT_CLUB;
+    } else if (arch === 'alabarda') {
+      mat = MAT_HALBERD;
+    } else if (arch === 'machado') {
+      mat = MAT_AXE;
+    } else if (arch === 'pistola') {
+      mat = MAT_PISTOL;
+      orientRad = 0;
+      isLong = false;
+    } else if (arch === 'espada') {
+      mat = MAT_SWORD_SINGLE;
+    } else if (arch === 'arco') {
+      mat = MAT_BOW;
+      orientRad = 0;
+      isLong = false;
+    } else if (arch === 'besta') {
+      mat = MAT_CROSSBOW;
+      orientRad = Math.PI / 2;
+      isLong = false;
+    } else if (arch === 'adaga') {
+      mat = MAT_DAGGER;
+    } else if (arch === 'garra') {
+      mat = MAT_CLAW;
+      orientRad = Math.PI / 2;
+      isLong = true;
+    } else if (arch === 'grimorio') {
+      mat = MAT_GRIMOIRE;
+      orientRad = 0;
+      isLong = false;
+    } else if (arch === 'cetro') {
+      mat = MAT_SCEPTER;
+    } else if (arch === 'reliquia') {
+      mat = MAT_RELIC;
+      orientRad = 0;
+      isLong = false;
+    } else {
+      mat = MAT_STAFF;
+    }
+  }
+
+  const out: WeaponIconSprite = {
+    canvas: renderMatrixToCanvas(mat, pal),
+    orientRad,
+    isLong,
+  };
+  WEAPON_CANVAS_CACHE.set(key, out);
+  return out;
 }

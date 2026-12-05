@@ -223,6 +223,7 @@ export interface CombatLoadout {
   lifesteal: number;
   extraProjectiles: number;
   critChance: number;
+  critDamageMult?: number;
   mobGoldLevel: number; // Nível do nó Alquimia de Ouro (0 = mobs não dão ouro!)
   chestHunterLevel: number; // Nível do nó Caçador de Baús
 }
