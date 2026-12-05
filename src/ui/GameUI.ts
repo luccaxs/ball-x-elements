@@ -1063,13 +1063,7 @@ export class GameUI {
               </span>
             </div>
             <div style="font-size:10.5px;color:#e8cfa0">
-              Passiva: <strong style="color:${synergy.secondaryColor}">${synergy.subAbilityName}</strong> — <span style="color:#cfc6b8">${synergy.subAbilityDesc}</span>
-            </div>
-            <div style="font-size:10px;color:#cfc6b8;display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-              ${activeSkillIco(synergy.slot1Skill?.id ?? synergy.fusedSkill.id, 16)}
-              ${activeSkillIco(synergy.slot2Skill?.id ?? synergy.fusedSkill.id, 16)}
-              ${activeSkillIco(synergy.fusedSkill.id, 16)}
-              <span><strong style="color:${synergy.color}">TODAS AS 3 SKILLS</strong> + animações transformadas!</span>
+              <strong style="color:${synergy.secondaryColor}">${synergy.subAbilityName}:</strong> <span style="color:#cfc6b8">${synergy.subAbilityDesc}</span>
             </div>
           </div>
         `
@@ -1503,7 +1497,7 @@ export class GameUI {
 
             <div class="pd-syn-badge" style="border-color:${synergy?.color ?? '#6e5c45'}">
               ${uiIco('synergy', 10)}
-              <span style="color:${synergy?.color ?? '#dfbe82'}">${synergy ? `${synergy.shortName} (3 Skills)` : getHeroClass(d.heroClass).name}</span>
+              <span style="color:${synergy?.color ?? '#dfbe82'}">${synergy ? synergy.shortName : getHeroClass(d.heroClass).name}</span>
             </div>
 
             <div class="pd-mini-stats">
@@ -1545,6 +1539,63 @@ export class GameUI {
           ${bagCellsHtml.join('')}
         </div>
 
+        ${
+          !isGemFilter
+            ? (() => {
+                const sellTiers: { r: Rarity; lbl: string }[] = [
+                  { r: 'comum', lbl: 'Comuns' },
+                  { r: 'raro', lbl: 'Raros' },
+                  { r: 'epico', lbl: 'Épicos' },
+                ];
+                const bulkBtns = sellTiers
+                  .map(({ r, lbl }) => {
+                    const prev = this.store.getBulkSellPreview(r);
+                    const col = RARITY_META[r].color;
+                    return `
+                      <button
+                        class="bag-sell-btn"
+                        style="border-color:${prev.count > 0 ? col : '#332b24'};color:${prev.count > 0 ? col : '#756a5e'}"
+                        data-bulk-sell="${r}"
+                        ${prev.count === 0 ? 'disabled' : ''}
+                      >
+                        ${lbl} (${prev.count})${prev.gold > 0 ? ` · +${prev.gold}` : ''}
+                      </button>
+                    `;
+                  })
+                  .join('');
+
+                const autoChips = sellTiers
+                  .map(({ r }) => {
+                    const on = this.store.isAutoSellRarity(r);
+                    const col = RARITY_META[r].color;
+                    return `
+                      <button
+                        class="autosell-chip ${on ? 'on' : ''}"
+                        style="${on ? `border-color:${col};color:${col}` : ''}"
+                        data-toggle-autosell="${r}"
+                      >
+                        ${on ? 'ON · ' : ''}${RARITY_META[r].label}
+                      </button>
+                    `;
+                  })
+                  .join('');
+
+                return `
+                  <div class="bag-sell-panel">
+                    <div class="bag-sell-row">
+                      <span class="bag-sell-lbl">VENDER:</span>
+                      <div class="bag-sell-btns">${bulkBtns}</div>
+                    </div>
+                    <div class="bag-sell-row">
+                      <span class="bag-sell-lbl">AUTO:</span>
+                      <div class="bag-sell-btns">${autoChips}</div>
+                    </div>
+                  </div>
+                `;
+              })()
+            : ''
+        }
+
         <div class="bag-footer">
           <div class="bag-currency-pill">${uiIco('gold', 12)} <strong>${d.gold.toLocaleString('pt-BR')}</strong></div>
           <div class="bag-currency-pill">${uiIco('shard', 12)} <strong>${d.gemDust}</strong></div>
@@ -1566,6 +1617,31 @@ export class GameUI {
         this.invCategoryFilter = b.dataset.invFilter as typeof this.invCategoryFilter;
         this.audio.playClick();
         this.renderDrawer();
+      });
+    });
+
+    body.querySelectorAll<HTMLButtonElement>('[data-bulk-sell]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const rar = b.dataset.bulkSell as Rarity;
+        const res = this.store.sellItemsByRarity(rar);
+        if (res.count > 0) {
+          this.selectedItemUid = this.store.data.equipped.weaponUid;
+          this.audio.playClick();
+          this.showToast(`Vendidos ${res.count} ${RARITY_META[rar].label}(s) por +${res.gold} Ouro!`);
+        }
+      });
+    });
+
+    body.querySelectorAll<HTMLButtonElement>('[data-toggle-autosell]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const rar = b.dataset.toggleAutosell as Rarity;
+        const on = this.store.toggleAutoSellRarity(rar);
+        this.audio.playClick();
+        this.showToast(
+          on
+            ? `Auto-venda ATIVADA para drops ${RARITY_META[rar].label}!`
+            : `Auto-venda desativada para ${RARITY_META[rar].label}.`
+        );
       });
     });
 
@@ -1651,7 +1727,7 @@ export class GameUI {
     const syn = this.store.getActiveSynergy();
     this.showToast(
       (it.slot === 'weapon' || it.slot === 'grimoire') && syn
-        ? `Sinergia ${syn.name.toUpperCase()}: TODAS AS 3 SKILLS TRANSFORMADAS!`
+        ? `Sinergia ativa: ${syn.name}!`
         : `${it.name} equipado em ${this.slotLabelPt(it.slot)}!`
     );
   }
@@ -1901,16 +1977,16 @@ export class GameUI {
         : null;
 
     const synPreviewLine = previewSyn
-      ? `<span style="color:${previewSyn.color}">Sinergia: <strong>${previewSyn.name}</strong> — Modifica <strong>TODAS AS 3 SKILLS</strong> + animações!</span><br/>`
+      ? `<span style="color:${previewSyn.color}"><strong>${previewSyn.name}</strong> · ${previewSyn.subAbilityName}</span><br/>`
       : '';
 
     const subLine =
       it.slot === 'weapon' && it.element
-        ? `Classe: <strong style="color:${getHeroClass(it.heroClass ?? 'conjurador').color}">${getHeroClass(it.heroClass ?? 'conjurador').name}</strong> (${it.archetype}) · Gemas: ${it.socketedGemUids.length}/${it.gemSlots}<br/>${synPreviewLine}`
+        ? `${(it.archetype ?? 'arma').toUpperCase()} · Gemas ${it.socketedGemUids.length}/${it.gemSlots}<br/>${synPreviewLine}`
         : it.slot === 'grimoire'
-        ? `Mão Secundária (<strong style="color:${getHeroClass(it.heroClass ?? 'conjurador').color}">${getHeroClass(it.heroClass ?? 'conjurador').name}</strong>)<br/>${synPreviewLine}`
+        ? `${synPreviewLine}`
         : it.slot === 'soul'
-        ? `<strong style="color:#dfbe82">Relíquia Exclusiva do Coliseu (Dificuldade ${it.soulTier})</strong><br/>`
+        ? `<strong style="color:#dfbe82">Alma do Coliseu (D${it.soulTier})</strong><br/>`
         : '';
 
     const isNewOrEmpty =
@@ -1933,7 +2009,7 @@ export class GameUI {
         ? `${uiIco('anvil', 12)} FORJA MÁX (+${MAX_WEAPON_UPGRADE})`
         : isLevelCapped
         ? `${uiIco('lock', 12)} FORJA +${it.upgrade + 1} (NV. ${reqForgeLvl})`
-        : `${uiIco('anvil', 12)} FORJAR +1 (${upgCost} ${uiIco('gold', 10)})`;
+        : `${uiIco('anvil', 12)} FORJAR +${it.upgrade + 1} (${upgCost} ${uiIco('gold', 10)})`;
 
     return `
       <div class="df-frame inspector" style="border-color:${rar.color}">

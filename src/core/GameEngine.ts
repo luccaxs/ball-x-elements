@@ -4061,6 +4061,8 @@ export class GameEngine {
       this.callbacks.onLootNotify?.(
         `Baú dropado: ${res.chestDropped.item.name}!`
       );
+    } else if (res.autoSold) {
+      this.spawnFloat(mob.x, mob.y - 18, `+${res.autoSold.gold} AUTO`, '#ffe07d');
     }
 
     if (Math.random() < (mob.kind === 'boss' ? 1.0 : 0.18)) {

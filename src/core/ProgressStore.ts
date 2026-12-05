@@ -237,6 +237,9 @@ export class ProgressStore {
       if (!parsed.skillUpgrades || typeof parsed.skillUpgrades !== 'object') {
         parsed.skillUpgrades = {};
       }
+      if (!Array.isArray(parsed.autoSellRarities)) {
+        parsed.autoSellRarities = [];
+      }
       if (!parsed.heroClass) {
         parsed.heroClass = 'conjurador';
       }
@@ -528,6 +531,66 @@ export class ProgressStore {
     this.data.gold += value;
     this.emit();
     return { ok: true, gold: value };
+  }
+
+  public isAutoSellRarity(r: Rarity): boolean {
+    return (this.data.autoSellRarities ?? []).includes(r);
+  }
+
+  public toggleAutoSellRarity(r: Rarity): boolean {
+    if (!this.data.autoSellRarities) this.data.autoSellRarities = [];
+    const idx = this.data.autoSellRarities.indexOf(r);
+    let active = false;
+    if (idx >= 0) {
+      this.data.autoSellRarities.splice(idx, 1);
+      active = false;
+    } else {
+      this.data.autoSellRarities.push(r);
+      active = true;
+    }
+    this.emit();
+    return active;
+  }
+
+  private isBulkSellable(it: OwnedItem, rarity: Rarity): boolean {
+    if (it.rarity !== rarity) return false;
+    if (it.slot === 'soul') return false;
+    if (this.isEquipped(it.uid)) return false;
+    if (it.socketedGemUids.length > 0) return false;
+    return true;
+  }
+
+  public getBulkSellPreview(rarity: Rarity): { count: number; gold: number } {
+    let count = 0;
+    let gold = 0;
+    for (const it of this.data.inventory) {
+      if (this.isBulkSellable(it, rarity)) {
+        count += 1;
+        gold += getSellValue(it);
+      }
+    }
+    return { count, gold };
+  }
+
+  public sellItemsByRarity(rarity: Rarity): { count: number; gold: number } {
+    let count = 0;
+    let gold = 0;
+    const kept: OwnedItem[] = [];
+    for (const it of this.data.inventory) {
+      if (this.isBulkSellable(it, rarity)) {
+        count += 1;
+        gold += getSellValue(it);
+        this.unseenItemUids.delete(it.uid);
+      } else {
+        kept.push(it);
+      }
+    }
+    if (count > 0) {
+      this.data.inventory = kept;
+      this.data.gold += gold;
+      this.emit();
+    }
+    return { count, gold };
   }
 
   // === GEMAS & FUSÃO (3 IGUAIS -> PRÓXIMO TIER!) ===
@@ -859,7 +922,11 @@ export class ProgressStore {
   public recordPveMobKill(
     goldBase: number,
     isBoss: boolean
-  ): { goldEarned: number; chestDropped: { category: ChestCategory; item: OwnedItem } | null } {
+  ): {
+    goldEarned: number;
+    chestDropped: { category: ChestCategory; item: OwnedItem } | null;
+    autoSold: { itemName: string; rarity: Rarity; gold: number } | null;
+  } {
     this.data.totalKills += 1;
     const activeMap = this.getActiveMap();
 
@@ -879,17 +946,24 @@ export class ProgressStore {
       : Math.min(0.18, 0.012 + lvl * 0.004 + hunterLvl * 0.015 + activeMap.chestBonus * 0.18);
 
     let chestDropped: { category: ChestCategory; item: OwnedItem } | null = null;
+    let autoSold: { itemName: string; rarity: Rarity; gold: number } | null = null;
     if (Math.random() < chestChance) {
       const category = rollChestCategoryFromDrop(this.data.floor, hunterLvl, isBoss, lvl);
       const item = rollChestItem(category, this.data.heroClass, lvl);
-      this.data.inventory.unshift(item);
-      this.unseenItemUids.add(item.uid);
-      chestDropped = { category, item };
+      if (this.isAutoSellRarity(item.rarity)) {
+        const val = getSellValue(item);
+        this.data.gold += val;
+        autoSold = { itemName: item.name, rarity: item.rarity, gold: val };
+      } else {
+        this.data.inventory.unshift(item);
+        this.unseenItemUids.add(item.uid);
+        chestDropped = { category, item };
+      }
     }
 
     this.save();
-    if (chestDropped) this.emit();
-    return { goldEarned, chestDropped };
+    if (chestDropped || autoSold) this.emit();
+    return { goldEarned, chestDropped, autoSold };
   }
 
   public addGemDust(amount: number): void {

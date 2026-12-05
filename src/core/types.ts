@@ -186,6 +186,7 @@ export interface PlayerSaveData {
   classGear?: Partial<Record<HeroClassId, { weaponUid: string; grimoireUid: string | null }>>;
   skills: Record<SkillId, number>;
   skillUpgrades?: Record<string, Partial<Record<string, number>>>;
+  autoSellRarities?: Rarity[];
   shopOffers: ShopOffer[];
 }
 

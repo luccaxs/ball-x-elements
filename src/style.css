@@ -2965,9 +2965,11 @@ body {
 
 .bag-grid-5 {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-rows: 50px;
+  align-items: stretch;
   gap: 4px;
-  max-height: 204px;
+  max-height: 214px;
   overflow-y: auto;
   padding: 3px;
   background: #0b0a0b;
@@ -2976,14 +2978,19 @@ body {
 
 .bag-cell {
   position: relative;
-  aspect-ratio: 1 / 1;
-  min-height: 44px;
+  width: 100%;
+  height: 50px;
+  min-height: 50px;
+  max-height: 50px;
+  box-sizing: border-box;
+  overflow: hidden;
   background: linear-gradient(180deg, #1b1717 0%, #100e0f 100%);
   border: 1.5px solid #2d2621;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 2px;
+  margin: 0;
   touch-action: none;
   user-select: none;
 }
@@ -3866,4 +3873,63 @@ body {
   gap: 5px;
   width: 100%;
   margin-top: 4px;
+}
+
+/* === BARRA DE VENDA EM LOTE E AUTO-VENDA NA MOCHILA === */
+.bag-sell-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 5px;
+  padding: 5px 6px;
+  background: #121011;
+  border: 1px solid #382f26;
+}
+
+.bag-sell-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.bag-sell-lbl {
+  font-family: 'Cinzel', serif;
+  font-size: 8px;
+  font-weight: 800;
+  color: #bdb2a2;
+  min-width: 42px;
+  flex-shrink: 0;
+  letter-spacing: 0.4px;
+}
+
+.bag-sell-btns {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  flex: 1;
+}
+
+.bag-sell-btn,
+.autosell-chip {
+  font-family: 'Inter', sans-serif;
+  font-size: 9px;
+  font-weight: 700;
+  background: #1a1615;
+  border: 1px solid #453a2e;
+  color: #cfc6b8;
+  padding: 3px 2px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bag-sell-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.autosell-chip.on {
+  background: linear-gradient(180deg, #2d2417 0%, #1b150e 100%);
+  box-shadow: inset 0 0 6px rgba(232, 207, 160, 0.2);
 }

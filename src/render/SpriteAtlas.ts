@@ -218,7 +218,7 @@ function genSword(
   g.set(gx, cy, accent.l);
   g.set(gx + 1, cy, accent.m);
 
-  // Lâmina sombreada com fio, sulco central e runas elementais
+  // Lâmina sombreada com fio elemental brilhante, sulco central e runas detalhadas
   const bx0 = gx + 2;
   const tipX = x0 + len - 1;
   for (let x = bx0; x <= tipX; x++) {
@@ -227,14 +227,14 @@ function genSword(
     for (let dy = -half; dy <= half; dy++) {
       if (serrated && dy === half && half > 0 && x % 2 === 0) continue;
       let c: string;
-      if (dy === -half) c = tier >= 2 ? accent.l : blade.h;
-      else if (dy === half) c = blade.d;
-      else if (dy === 0) c = tier >= 1 && (x - bx0) % 3 === 1 && rem > hw + 1 ? accent.l : blade.h;
+      if (dy === -half) c = tier >= 1 ? accent.h : accent.l;
+      else if (dy === half) c = tier >= 2 ? accent.m : blade.d;
+      else if (dy === 0) c = (x - bx0) % 3 === 1 && rem > hw + 1 ? accent.h : accent.l;
       else c = dy < 0 ? blade.l : blade.m;
       g.set(x, cy + dy, c);
     }
   }
-  g.set(tipX, cy, blade.h);
+  g.set(tipX, cy, accent.h);
   g.outline();
   return { canvas: g.toCanvas(), tipX, cy };
 }
@@ -252,27 +252,29 @@ function genAxe(reach: number, headHalf: number, metal: Pal5, accent: Pal5, tier
   }
   g.set(1, cy, GOLD.m);
 
-  // Cabeça: lâmina em meia-lua no lado +Y (lado que lidera o giro)
-  const headW = Math.max(6, Math.round(reach * 0.34));
+  // Cabeça: lâmina em meia-lua com fio elemental brilhante e rebites dourados
+  const headW = Math.max(6, Math.round(reach * 0.36));
   const hx0 = tipX - headW;
   for (let x = hx0; x <= tipX; x++) {
     const t = (x - hx0) / headW;
-    const ext = Math.max(2, Math.round(headHalf * (0.45 + 0.55 * Math.sin(t * Math.PI))));
+    const ext = Math.max(2, Math.round(headHalf * (0.48 + 0.52 * Math.sin(t * Math.PI))));
     for (let y = 1; y <= ext; y++) {
       let c = metal.m;
-      if (y === ext) c = tier >= 2 ? accent.l : metal.h;
-      else if (y === ext - 1) c = metal.l;
-      else if (x === hx0) c = metal.d;
+      if (y === ext) c = tier >= 1 ? accent.h : accent.l;
+      else if (y === ext - 1) c = accent.m;
+      else if (x === hx0 || x === tipX) c = metal.d;
+      else if (y === 2 && x % 2 === 0) c = GOLD.l;
       g.set(x, cy + y, c);
     }
   }
-  // Espigão traseiro
+  // Espigão traseiro ornamentado
   for (let x = hx0 + 1; x <= hx0 + 3; x++) {
     const e = x === hx0 + 2 ? 3 : 2;
-    for (let y = 1; y <= e; y++) g.set(x, cy - y, y === e ? metal.l : metal.m);
+    for (let y = 1; y <= e; y++) g.set(x, cy - y, y === e ? accent.l : metal.m);
   }
-  // Soquete com gema
-  g.set(hx0 + 2, cy, accent.m);
+  // Soquete com gema brilhante
+  g.set(hx0 + 2, cy, accent.h);
+  g.set(hx0 + 3, cy, GOLD.l);
   g.set(tipX, cy, GOLD.l);
   g.outline();
   return { canvas: g.toCanvas(), tipX, cy };
@@ -519,7 +521,128 @@ export type HeroWeaponSpriteKind =
   | 'staff'
   | 'scepter'
   | 'relic_staff'
-  | 'shield';
+  | 'grimoire'
+  | 'shield'
+  | 'quiver'
+  | 'scope'
+  | 'vial';
+
+function genSabre(reach: number, metal: Pal5, accent: Pal5, tier: number): WeaponSprite {
+  const len = reach + 3;
+  const g = new PixelGrid(len + 2, 13);
+  const cy = 6;
+  const tipX = len;
+  const grip = Math.max(4, Math.round(len * 0.2));
+  g.set(1, cy, accent.h);
+  for (let x = 2; x < 2 + grip; x++) g.set(x, cy, x % 2 === 0 ? WOOD.l : WOOD.d);
+  const gx = 2 + grip;
+  // Guarda curva dourada
+  for (let dy = -3; dy <= 3; dy++) g.set(gx, cy + dy, dy === 0 ? accent.h : GOLD.l);
+  g.set(gx - 1, cy + 3, GOLD.m);
+  g.set(gx - 2, cy + 2, GOLD.d);
+  // Lâmina curva larga de sabre com fio elemental
+  for (let x = gx + 1; x <= tipX; x++) {
+    const t = (x - gx) / Math.max(1, tipX - gx);
+    const curve = t > 0.72 ? -2 : t > 0.42 ? -1 : 0;
+    const wide = t > 0.3 && t < 0.85 ? 2 : 1;
+    g.set(x, cy + curve - 1, tier >= 1 ? accent.h : accent.l);
+    g.set(x, cy + curve, metal.h);
+    if (wide >= 2) g.set(x, cy + curve + 1, metal.m);
+    if (x % 4 === 0 && t < 0.8) g.set(x, cy + curve, accent.l);
+  }
+  g.set(tipX, cy - 2, accent.h);
+  g.outline();
+  return { canvas: g.toCanvas(), tipX, cy };
+}
+
+function genHalberd(reach: number, metal: Pal5, accent: Pal5, tier: number): WeaponSprite {
+  const len = reach + 4;
+  const g = new PixelGrid(len + 2, 17);
+  const cy = 8;
+  const tipX = len;
+  // Haste longa com anéis dourados
+  for (let x = 1; x <= tipX - 5; x++) {
+    g.set(x, cy, x % 6 === 0 ? GOLD.l : x % 2 === 0 ? WOOD.m : WOOD.d);
+  }
+  // Ponta de lança perfurante no extremo
+  for (let x = tipX - 6; x <= tipX; x++) {
+    const rem = tipX - x;
+    const hw = Math.min(2, Math.floor(rem / 2));
+    for (let dy = -hw; dy <= hw; dy++) {
+      g.set(x, cy + dy, dy === 0 ? accent.h : metal.l);
+    }
+  }
+  // Lâmina de machado em meia-lua + gancho traseiro
+  const hx0 = tipX - 13;
+  for (let x = hx0; x <= tipX - 5; x++) {
+    const t = (x - hx0) / 8;
+    const ext = Math.max(2, Math.round(6 * Math.sin(t * Math.PI)));
+    for (let y = 1; y <= ext; y++) {
+      g.set(x, cy + y, y === ext ? (tier >= 1 ? accent.h : accent.l) : y === ext - 1 ? accent.m : metal.m);
+    }
+  }
+  g.set(hx0 + 3, cy - 1, metal.l);
+  g.set(hx0 + 2, cy - 2, accent.l);
+  g.set(hx0 + 1, cy - 3, accent.h);
+  g.set(hx0 + 4, cy, GOLD.l);
+  g.outline();
+  return { canvas: g.toCanvas(), tipX, cy };
+}
+
+function genGrimoireSprite(accent: Pal5, tier: number): WeaponSprite {
+  const g = new PixelGrid(13, 13);
+  const cy = 6;
+  g.rect(2, 2, 9, 9, accent.d);
+  g.rect(3, 3, 7, 7, accent.m);
+  g.rect(4, 4, 2, 5, '#fff6df');
+  g.rect(7, 4, 2, 5, '#fff6df');
+  g.set(6, 3, GOLD.l);
+  g.set(6, 6, tier >= 1 ? '#ffffff' : accent.h);
+  g.set(6, 9, GOLD.l);
+  g.set(2, 2, GOLD.l);
+  g.set(10, 2, GOLD.l);
+  g.set(2, 10, GOLD.l);
+  g.set(10, 10, GOLD.l);
+  g.outline();
+  return { canvas: g.toCanvas(), tipX: 10, cy };
+}
+
+function genQuiverSprite(accent: Pal5): WeaponSprite {
+  const g = new PixelGrid(11, 13);
+  g.rect(3, 5, 5, 6, WOOD.m);
+  g.rect(4, 6, 3, 4, WOOD.l);
+  g.rect(3, 5, 5, 1, GOLD.l);
+  g.set(3, 3, accent.h);
+  g.set(4, 4, '#ffffff');
+  g.set(5, 2, accent.l);
+  g.set(5, 4, '#ffffff');
+  g.set(7, 3, accent.h);
+  g.set(6, 4, '#ffffff');
+  g.outline();
+  return { canvas: g.toCanvas(), tipX: 8, cy: 6 };
+}
+
+function genScopeSprite(accent: Pal5): WeaponSprite {
+  const g = new PixelGrid(11, 11);
+  g.orb(5, 5, 3, accent);
+  g.set(5, 1, GOLD.l);
+  g.set(5, 9, GOLD.l);
+  g.set(1, 5, GOLD.l);
+  g.set(9, 5, GOLD.l);
+  g.set(5, 5, '#ffffff');
+  g.outline();
+  return { canvas: g.toCanvas(), tipX: 9, cy: 5 };
+}
+
+function genVialSprite(accent: Pal5): WeaponSprite {
+  const g = new PixelGrid(11, 13);
+  g.rect(4, 2, 3, 2, WOOD.l);
+  g.rect(4, 4, 3, 1, STEEL.l);
+  g.orb(5, 8, 3, accent);
+  g.set(4, 7, '#ffffff');
+  g.outline();
+  return { canvas: g.toCanvas(), tipX: 8, cy: 6 };
+}
 
 function genKatana(reach: number, metal: Pal5, accent: Pal5, tier: number): WeaponSprite {
   const len = reach + 3;
@@ -528,15 +651,15 @@ function genKatana(reach: number, metal: Pal5, accent: Pal5, tier: number): Weap
   const tipX = len;
   const grip = Math.max(4, Math.round(len * 0.22));
   for (let x = 1; x < 1 + grip; x++) {
-    g.set(x, cy, x % 2 === 0 ? '#1b1420' : accent.d);
+    g.set(x, cy, x % 2 === 0 ? '#1b1420' : accent.m);
   }
   const gx = 1 + grip;
-  g.rect(gx, cy - 2, 2, 5, GOLD.m);
-  g.set(gx, cy, accent.l);
+  g.rect(gx, cy - 2, 2, 5, GOLD.l);
+  g.set(gx, cy, accent.h);
   for (let x = gx + 2; x <= tipX; x++) {
     const t = (x - gx) / Math.max(1, tipX - gx);
     const curve = t > 0.55 ? -1 : 0;
-    g.set(x, cy + curve, tier >= 1 && x % 4 === 0 ? accent.l : metal.h);
+    g.set(x, cy + curve, x % 3 === 0 || tier >= 1 ? accent.l : metal.h);
     g.set(x, cy + curve + 1, metal.m);
   }
   g.set(tipX, cy - 1, accent.h);
@@ -586,27 +709,27 @@ export function getHeroWeaponSprite(kind: HeroWeaponSpriteKind, reach: number, e
   return cachedWeapon(key, () => {
     switch (kind) {
       case 'sword':
-        return genSword(r, 2, tier >= 2 ? { ...STEEL, h: acc.h } : STEEL, acc, tier);
+        return genSword(r, 2, { ...STEEL, h: acc.h }, acc, tier);
       case 'greatsword':
-        return genSword(r, 4, tier >= 1 ? { ...STEEL, h: acc.h } : STEEL, acc, Math.max(1, tier), 0.15, true);
+        return genSword(r, 4, { ...STEEL, h: acc.h }, acc, Math.max(1, tier), 0.16, true);
       case 'sabre':
-        return genKatana(r, STEEL, acc, Math.max(1, tier));
+        return genSabre(r, STEEL, acc, Math.max(1, tier));
       case 'offsword':
-        return genSword(r, 2, STEEL, acc, tier, 0.15);
+        return genSword(r, 2, { ...STEEL, h: acc.h }, acc, tier, 0.15);
       case 'axe':
         return genAxe(r, 6, STEEL, acc, tier);
       case 'club':
         return genClub(r, acc, tier);
       case 'halberd':
-        return genAxe(r, 7, tier >= 1 ? { ...STEEL, h: acc.h } : STEEL, acc, Math.max(1, tier));
+        return genHalberd(r, STEEL, acc, Math.max(1, tier));
       case 'dagger':
-        return genSword(r, 1, STEEL, acc, tier, 0.2);
+        return genSword(r, 1, { ...STEEL, h: acc.h }, acc, tier, 0.2);
       case 'katana':
         return genKatana(r, DARK_IRON, acc, Math.max(1, tier));
       case 'toxic_dagger':
         return genSword(r, 1, TOXIC_BLADE, ELEMENT_ACCENT.veneno, Math.max(1, tier), 0.2);
       case 'claws':
-        return genClaws(r, STEEL, DARK_IRON);
+        return genClaws(r, { ...STEEL, l: acc.l, h: acc.h }, DARK_IRON);
       case 'bow':
         return genBow(r, WOOD, acc, tier);
       case 'crossbow':
@@ -614,11 +737,19 @@ export function getHeroWeaponSprite(kind: HeroWeaponSpriteKind, reach: number, e
       case 'pistol':
         return genPistol(r, acc, tier);
       case 'scepter':
-        return genStaff(r, GOLD, acc, tier, 3);
+        return genStaff(r, GOLD, acc, Math.max(1, tier), 3);
       case 'relic_staff':
-        return genStaff(r, DARK_WOOD, acc, tier, 4);
+        return genStaff(r, DARK_WOOD, acc, Math.max(1, tier), 4);
+      case 'grimoire':
+        return genGrimoireSprite(acc, tier);
       case 'shield':
-        return genShield(r, STEEL, acc, tier);
+        return genShield(r, STEEL, acc, Math.max(1, tier));
+      case 'quiver':
+        return genQuiverSprite(acc);
+      case 'scope':
+        return genScopeSprite(acc);
+      case 'vial':
+        return genVialSprite(acc);
       case 'staff':
       default:
         return genStaff(r, WOOD, acc, tier, 3);
