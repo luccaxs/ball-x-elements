@@ -14,12 +14,24 @@ export type ProjectileStyle =
   | 'acid_glob'
   | 'spore_pod';
 
+export type SynergyFxStyle =
+  | 'steam_crest'
+  | 'magma_core'
+  | 'plasma_spear'
+  | 'frost_star'
+  | 'eclipse_crescent'
+  | 'toxic_vortex';
+
 let nextProjId = 1;
 
 export interface SpellProjectileParams {
   owner: Side;
   element: ElementId;
+  secondaryElement?: ElementId;
   style: ProjectileStyle;
+  synergyFx?: SynergyFxStyle;
+  synergyColor?: string;
+  synergyColor2?: string;
   x: number;
   y: number;
   vx: number;
@@ -40,7 +52,11 @@ export class SpellProjectile {
   public readonly id: number;
   public readonly owner: Side;
   public readonly element: ElementId;
+  public readonly secondaryElement?: ElementId;
   public readonly style: ProjectileStyle;
+  public readonly synergyFx?: SynergyFxStyle;
+  public readonly synergyColor?: string;
+  public readonly synergyColor2?: string;
 
   public x: number;
   public y: number;
@@ -67,7 +83,11 @@ export class SpellProjectile {
     this.id = nextProjId++;
     this.owner = p.owner;
     this.element = p.element;
+    this.secondaryElement = p.secondaryElement;
     this.style = p.style;
+    this.synergyFx = p.synergyFx;
+    this.synergyColor = p.synergyColor;
+    this.synergyColor2 = p.synergyColor2;
     this.x = p.x;
     this.y = p.y;
     this.vx = p.vx;

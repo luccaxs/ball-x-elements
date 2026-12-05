@@ -465,6 +465,82 @@ const MAT_SWORD_SINGLE: string[] = [
   '................',
 ];
 
+const MAT_GREATSWORD: string[] = [
+  '..........kkkk..',
+  '.........k3w22k.',
+  '........k3w321k.',
+  '.......k3w2210k.',
+  '......k322210k..',
+  '.....k322110k...',
+  '....k322110k....',
+  '.kkk321110k.....',
+  'kggg22110k......',
+  '.kgg2110k.......',
+  '..kkgg0kk.......',
+  '...kbbggk.......',
+  '..kbb0kggk......',
+  '.kgg0k..kk......',
+  '.kggk...........',
+  '..kk............',
+];
+
+const MAT_KATANA: string[] = [
+  '.............kk.',
+  '...........kk3wk',
+  '..........k3w21k',
+  '.........k3210k.',
+  '........k3210k..',
+  '.......k3210k...',
+  '......k3210k....',
+  '.....k3210k.....',
+  '....k210kk......',
+  '...kggkk........',
+  '..kbb0k.........',
+  '.kbb0k..........',
+  '.kg0k...........',
+  '..kk............',
+  '................',
+  '................',
+];
+
+const MAT_CLUB: string[] = [
+  '........kkkk....',
+  '.......k3210k...',
+  '......k3w2100k..',
+  '.....k3221g00k..',
+  '.....k2211100k..',
+  '......k11000k...',
+  '.......kkbbk....',
+  '......kbb0k.....',
+  '.....kbb0k......',
+  '....kbb0k.......',
+  '...kbb0k........',
+  '..kbb0k.........',
+  '.kgg0k..........',
+  '..kkk...........',
+  '................',
+  '................',
+];
+
+const MAT_PISTOL: string[] = [
+  '................',
+  '................',
+  '................',
+  '....kkkkkkkkkk..',
+  '...k332222223wk.',
+  '..k22111111110k.',
+  '..k110000kkkkkk.',
+  '..kbb00kggk.....',
+  '.kbb00k..kk.....',
+  '.kbb0k..........',
+  '.kgg0k..........',
+  '..kkk...........',
+  '................',
+  '................',
+  '................',
+  '................',
+];
+
 const MAT_AXE: string[] = [
   '........kkkkk...',
   '......kk33221k..',
@@ -598,7 +674,45 @@ const MAT_SCOPE: string[] = [
   '................',
 ];
 
-// --- ARMADURAS, ANÉIS, AMULETOS & ALMAS ---
+// --- ELMOS, ARMADURAS, BOTAS, ANÉIS, AMULETOS & ALMAS ---
+const MAT_HELMET: string[] = [
+  '................',
+  '.....kkkkkk.....',
+  '...kk332211kk...',
+  '..k3w22211100k..',
+  '.k322211110000k.',
+  '.k221gggggg000k.',
+  '.k21g322210g00k.',
+  '.k11kkkkkkkk00k.',
+  '.k11k..kk..k00k.',
+  '.k11k.kggk.k00k.',
+  '.k10kkggggkk00k.',
+  '..k100gggg000k..',
+  '...k000kk000k...',
+  '....kkk..kkk....',
+  '................',
+  '................',
+];
+
+const MAT_BOOTS: string[] = [
+  '................',
+  '..kkkk....kkkk..',
+  '.k3210k..k3210k.',
+  '.k2210k..k2210k.',
+  '.k21g0k..k21g0k.',
+  '.k2110k..k2110k.',
+  '.k1110k..k1110k.',
+  '.k1100k..k1100k.',
+  '.k2100kk.k2100kk',
+  'k321000kk321000k',
+  'k2110000k211000k',
+  'kgggggggkggggggk',
+  '.kkkkkkkkkkkkkk.',
+  '................',
+  '................',
+  '................',
+];
+
 const MAT_ARMOR: string[] = [
   '................',
   '..kkk......kkk..',
@@ -1263,7 +1377,9 @@ export function getSlotPlaceholderUrl(slot: EquipSlot): string {
   const dim = tonePal('#26211e', '#4c433c', '#6e6258', '#8a7c70');
   if (slot === 'weapon') return getCached('ph_weapon', MAT_STAFF, dim);
   if (slot === 'grimoire') return getCached('ph_grimoire', MAT_GRIMOIRE, dim);
+  if (slot === 'helmet') return getCached('ph_helmet', MAT_HELMET, dim);
   if (slot === 'armor') return getCached('ph_armor', MAT_ARMOR, dim);
+  if (slot === 'boots') return getCached('ph_boots', MAT_BOOTS, dim);
   if (slot === 'ring') return getCached('ph_ring', MAT_RING, dim);
   if (slot === 'amulet') return getCached('ph_amulet', MAT_AMULET, dim);
   return getCached('ph_soul', MAT_SOUL, dim);
@@ -1303,10 +1419,18 @@ export function getItemIconUrl(item: {
     const arch = item.archetype ?? 'cajado';
     const p = ELEM_PAL[el];
     const mat =
-      arch === 'espada'
-        ? MAT_SWORD_SINGLE
-        : arch === 'machado'
+      arch === 'espada_grande'
+        ? MAT_GREATSWORD
+        : arch === 'sabre' || arch === 'katana'
+        ? MAT_KATANA
+        : arch === 'clava'
+        ? MAT_CLUB
+        : arch === 'alabarda' || arch === 'machado'
         ? MAT_AXE
+        : arch === 'pistola'
+        ? MAT_PISTOL
+        : arch === 'espada'
+        ? MAT_SWORD_SINGLE
         : arch === 'arco'
         ? MAT_BOW
         : arch === 'besta'
@@ -1340,6 +1464,28 @@ export function getItemIconUrl(item: {
   }
 
   const tpl = item.templateId ?? '';
+  if (item.slot === 'helmet') {
+    const map: Record<string, [string, string, string, string]> = {
+      h_capuz_novico: ['#3a2b24', '#6e5544', '#a88a70', '#e3d5c3'],
+      h_elmo_ferro: ['#292e38', '#576275', '#96a5bd', '#dce6f5'],
+      h_coroa_arcana: ['#593c14', '#c99432', '#ffe07d', '#fffbe0'],
+      h_diadema_eclipse: ['#361452', '#8f3ed1', '#e09eff', '#fae8ff'],
+    };
+    const [d, m, l, h] = map[tpl] ?? map.h_capuz_novico;
+    return getCached(`hlm_${tpl || 'def'}`, MAT_HELMET, tonePal(d, m, l, h));
+  }
+
+  if (item.slot === 'boots') {
+    const map: Record<string, [string, string, string, string]> = {
+      b_botas_viajante: ['#3d291b', '#754e32', '#b38259', '#e8ccb0'],
+      b_grevas_aco: ['#282e38', '#586478', '#9aa8bd', '#e1eaf5'],
+      b_botas_vento: ['#165232', '#39b36e', '#8ff5b3', '#e8fff0'],
+      b_passos_sombrios: ['#33134d', '#873ec7', '#d899ff', '#fae8ff'],
+    };
+    const [d, m, l, h] = map[tpl] ?? map.b_botas_viajante;
+    return getCached(`bts_${tpl || 'def'}`, MAT_BOOTS, tonePal(d, m, l, h));
+  }
+
   if (item.slot === 'armor') {
     const map: Record<string, [string, string, string, string]> = {
       a_tunica_aprendiz: ['#3d2e24', '#705845', '#a88c72', '#ded0be'],
@@ -1374,6 +1520,40 @@ export function getItemIconUrl(item: {
 }
 
 export function getActiveSkillIconUrl(skillId: string): string {
+  // Skills Exclusivas das 8 Ascensões (Reborn)
+  if (skillId.startsWith('asc_')) {
+    const ascMap: Record<string, { mat: string[]; pal: [string, string, string, string]; bg: [string, string] }> = {
+      asc_nec_1: { mat: MAT_SK_VOID, pal: ['#471569', '#a64ce0', '#82f068', '#ffffff'], bg: ['#240c36', '#102614'] },
+      asc_nec_2: { mat: MAT_SOUL, pal: ['#195724', '#52d668', '#d182ff', '#ffffff'], bg: ['#102614', '#240c36'] },
+      asc_nec_3: { mat: MAT_SKULL_BOSS, pal: ['#471569', '#b852e8', '#8af578', '#ffffff'], bg: ['#290e3d', '#0f2412'] },
+      asc_fei_1: { mat: MAT_SK_FIREBALL, pal: ['#8c2a10', '#ff782b', '#73e8ff', '#ffffff'], bg: ['#3b150c', '#0e283b'] },
+      asc_fei_2: { mat: MAT_SK_HEAL, pal: ['#124c78', '#38b5e8', '#ffe485', '#ffffff'], bg: ['#0e253b', '#30240d'] },
+      asc_fei_3: { mat: MAT_SK_LIGHTNING, pal: ['#8c3210', '#ff8c2e', '#fff08a', '#ffffff'], bg: ['#3b180b', '#2e250b'] },
+      asc_tro_1: { mat: MAT_KATANA, pal: ['#851812', '#ff4f33', '#ffe37d', '#ffffff'], bg: ['#3d100e', '#2e210b'] },
+      asc_tro_2: { mat: MAT_SWORDS, pal: ['#8a3b12', '#ff822e', '#ffe37d', '#ffffff'], bg: ['#38190d', '#1c0c08'] },
+      asc_tro_3: { mat: MAT_CLUB, pal: ['#7a1515', '#e83d2e', '#ffe07d', '#ffffff'], bg: ['#380e0e', '#2b1e0a'] },
+      asc_pal_1: { mat: MAT_GREATSWORD, pal: ['#785312', '#e0b33b', '#8ceeff', '#ffffff'], bg: ['#30220b', '#0e2536'] },
+      asc_pal_2: { mat: MAT_SK_SHIELD, pal: ['#144c70', '#38b5e8', '#ffe485', '#ffffff'], bg: ['#0e2638', '#30230c'] },
+      asc_pal_3: { mat: MAT_CROWN, pal: ['#855c12', '#f0c442', '#ffffff', '#ffffff'], bg: ['#38280c', '#1a1207'] },
+      asc_arq_1: { mat: MAT_BOW, pal: ['#165e2d', '#47d46e', '#fee761', '#ffffff'], bg: ['#0f2e18', '#26210c'] },
+      asc_arq_2: { mat: MAT_SK_WIND, pal: ['#145670', '#3cc7d6', '#9ef5a8', '#ffffff'], bg: ['#0d2836', '#0e2b18'] },
+      asc_arq_3: { mat: MAT_QUIVER, pal: ['#1b6632', '#52e07a', '#fff08a', '#ffffff'], bg: ['#113019', '#2b240c'] },
+      asc_cor_1: { mat: MAT_PISTOL, pal: ['#7a5210', '#ebb838', '#ff5e82', '#ffffff'], bg: ['#33230b', '#300f1b'] },
+      asc_cor_2: { mat: MAT_SCOPE, pal: ['#701632', '#e84770', '#ffe37d', '#ffffff'], bg: ['#330d19', '#2b200b'] },
+      asc_cor_3: { mat: MAT_SK_SOLAR, pal: ['#805310', '#f2bd38', '#ff6b8a', '#ffffff'], bg: ['#38250b', '#300f1a'] },
+      asc_nin_1: { mat: MAT_KATANA, pal: ['#124f6e', '#38c4e0', '#ff638a', '#ffffff'], bg: ['#0d2736', '#2e0d1a'] },
+      asc_nin_2: { mat: MAT_SK_MULTISHOT, pal: ['#6e1535', '#e84575', '#8ceeff', '#ffffff'], bg: ['#300d1b', '#0d2633'] },
+      asc_nin_3: { mat: MAT_SKULL_BOSS, pal: ['#145470', '#3cc7e0', '#ff5e8a', '#ffffff'], bg: ['#0d2938', '#2e0d1a'] },
+      asc_ren_1: { mat: MAT_DAGGER, pal: ['#5c1759', '#c947b5', '#8af068', '#ffffff'], bg: ['#2b0d2b', '#122910'] },
+      asc_ren_2: { mat: MAT_CLAW, pal: ['#1d5918', '#56d448', '#de9eff', '#ffffff'], bg: ['#102b0e', '#240d33'] },
+      asc_ren_3: { mat: MAT_SK_ACID, pal: ['#4c1557', '#ba42ad', '#8af068', '#ffffff'], bg: ['#260c2e', '#112910'] },
+    };
+    const cfg = ascMap[skillId];
+    if (cfg) {
+      return getCached(skillId, cfg.mat, tonePal(cfg.pal[0], cfg.pal[1], cfg.pal[2], cfg.pal[3]), cfg.bg);
+    }
+  }
+
   // Skills Exclusivas das Novas Classes (Guerreiro, Atirador, Assassino)
   if (skillId.startsWith('cls_')) {
     const classSkillMap: Record<string, { mat: string[]; pal: [string, string, string, string]; bg: [string, string] }> = {
@@ -1402,29 +1582,35 @@ export function getActiveSkillIconUrl(skillId: string): string {
     }
   }
 
-  // Skills Fundidas de Sinergia (syn_<id>) com gradiente bicolor exclusivo!
-  if (skillId.startsWith('syn_')) {
-    const k = skillId.slice(4);
-    const map: Record<string, { mat: string[]; pal: [string, string, string, string]; bg: [string, string] }> = {
-      vapor: { mat: MAT_SK_WAVE, pal: ['#9e3418', '#ff8c42', '#7de8ff', '#ffffff'], bg: ['#3d1c16', '#10293d'] },
-      magma: { mat: MAT_SK_FIREBALL, pal: ['#6b1c10', '#e84925', '#ffb35c', '#fff4cc'], bg: ['#3d130e', '#24180d'] },
-      incendio: { mat: MAT_SK_WIND, pal: ['#852110', '#ff6e26', '#99f578', '#ffffff'], bg: ['#3b180e', '#102916'] },
-      plasma: { mat: MAT_SK_LIGHTNING, pal: ['#801540', '#ff4778', '#fee761', '#ffffff'], bg: ['#3b1024', '#2b240b'] },
-      fenix: { mat: MAT_SK_SOLAR, pal: ['#944210', '#ff9e33', '#fff4b8', '#ffffff'], bg: ['#3d200d', '#332b12'] },
-      chama_negra: { mat: MAT_SOUL, pal: ['#4a1242', '#c42b5e', '#d68cff', '#ffffff'], bg: ['#2b0d24', '#160921'] },
-      tempestade: { mat: MAT_SK_LIGHTNING, pal: ['#124685', '#2ea8ff', '#fee761', '#ffffff'], bg: ['#0e2545', '#2b240b'] },
-      nevasca: { mat: MAT_SK_FROST, pal: ['#165278', '#5cd6ff', '#b8ffd6', '#ffffff'], bg: ['#0e2a3d', '#0f2b22'] },
-      cristal: { mat: MAT_GEM_T3, pal: ['#1c5d7a', '#42c5f5', '#f0c48d', '#ffffff'], bg: ['#102b3b', '#261b11'] },
-      eclipse: { mat: MAT_SK_VOID, pal: ['#451869', '#a64ce0', '#ffe385', '#ffffff'], bg: ['#240e38', '#332910'] },
-      praga: { mat: MAT_SK_ACID, pal: ['#3b1457', '#8c3ec9', '#8af068', '#ffffff'], bg: ['#210c30', '#122b10'] },
-      magnetismo: { mat: MAT_SK_SLAM, pal: ['#6e4618', '#d99848', '#fee761', '#ffffff'], bg: ['#2e1d0d', '#2b250c'] },
+  // Skills Fundidas de Sinergia (syn1_<id>, syn2_<id>, syn_<id>) com gradiente bicolor exclusivo para AS 3 SKILLS!
+  if (skillId.startsWith('syn1_') || skillId.startsWith('syn2_') || skillId.startsWith('syn_')) {
+    const isSlot1 = skillId.startsWith('syn1_');
+    const isSlot2 = skillId.startsWith('syn2_');
+    const k = isSlot1 || isSlot2 ? skillId.slice(5) : skillId.slice(4);
+    const map: Record<string, { mat: string[]; mat1: string[]; mat2: string[]; pal: [string, string, string, string]; bg: [string, string] }> = {
+      vapor: { mat: MAT_SK_WAVE, mat1: MAT_SK_FIREBALL, mat2: MAT_SK_SHIELD, pal: ['#9e3418', '#ff8c42', '#7de8ff', '#ffffff'], bg: ['#3d1c16', '#10293d'] },
+      magma: { mat: MAT_SK_FIREBALL, mat1: MAT_SK_SLAM, mat2: MAT_SK_SHIELD, pal: ['#6b1c10', '#e84925', '#ffb35c', '#fff4cc'], bg: ['#3d130e', '#24180d'] },
+      incendio: { mat: MAT_SK_WIND, mat1: MAT_SK_FIREBALL, mat2: MAT_SK_HASTE, pal: ['#852110', '#ff6e26', '#99f578', '#ffffff'], bg: ['#3b180e', '#102916'] },
+      plasma: { mat: MAT_SK_LIGHTNING, mat1: MAT_SK_SOLAR, mat2: MAT_SK_HASTE, pal: ['#801540', '#ff4778', '#fee761', '#ffffff'], bg: ['#3b1024', '#2b240b'] },
+      fenix: { mat: MAT_SK_SOLAR, mat1: MAT_SK_FIREBALL, mat2: MAT_SK_HEAL, pal: ['#944210', '#ff9e33', '#fff4b8', '#ffffff'], bg: ['#3d200d', '#332b12'] },
+      chama_negra: { mat: MAT_SOUL, mat1: MAT_SK_VOID, mat2: MAT_SK_HEAL, pal: ['#4a1242', '#c42b5e', '#d68cff', '#ffffff'], bg: ['#2b0d24', '#160921'] },
+      tempestade: { mat: MAT_SK_LIGHTNING, mat1: MAT_SK_WAVE, mat2: MAT_SK_HASTE, pal: ['#124685', '#2ea8ff', '#fee761', '#ffffff'], bg: ['#0e2545', '#2b240b'] },
+      nevasca: { mat: MAT_SK_FROST, mat1: MAT_SK_WIND, mat2: MAT_SK_SHIELD, pal: ['#165278', '#5cd6ff', '#b8ffd6', '#ffffff'], bg: ['#0e2a3d', '#0f2b22'] },
+      cristal: { mat: MAT_GEM_T3, mat1: MAT_SK_SLAM, mat2: MAT_SK_SHIELD, pal: ['#1c5d7a', '#42c5f5', '#f0c48d', '#ffffff'], bg: ['#102b3b', '#261b11'] },
+      eclipse: { mat: MAT_SK_VOID, mat1: MAT_SK_SOLAR, mat2: MAT_SK_HEAL, pal: ['#451869', '#a64ce0', '#ffe385', '#ffffff'], bg: ['#240e38', '#332910'] },
+      praga: { mat: MAT_SK_ACID, mat1: MAT_SK_VOID, mat2: MAT_SK_HEAL, pal: ['#3b1457', '#8c3ec9', '#8af068', '#ffffff'], bg: ['#210c30', '#122b10'] },
+      magnetismo: { mat: MAT_SK_SLAM, mat1: MAT_SK_LIGHTNING, mat2: MAT_SK_SHIELD, pal: ['#6e4618', '#d99848', '#fee761', '#ffffff'], bg: ['#2e1d0d', '#2b250c'] },
     };
     const cfg = map[k] ?? {
       mat: MAT_SK_MULTISHOT,
+      mat1: MAT_SK_FIREBALL,
+      mat2: MAT_SK_SHIELD,
       pal: ['#5c1e75', '#d94c8a', '#ffe07d', '#ffffff'] as [string, string, string, string],
       bg: ['#2c1238', '#2e220f'] as [string, string],
     };
-    return getCached(skillId, cfg.mat, tonePal(cfg.pal[0], cfg.pal[1], cfg.pal[2], cfg.pal[3]), cfg.bg);
+    const chosenMat = isSlot1 ? cfg.mat1 : isSlot2 ? cfg.mat2 : cfg.mat;
+    const chosenBg: [string, string] = isSlot2 ? [cfg.bg[1], cfg.bg[0]] : cfg.bg;
+    return getCached(skillId, chosenMat, tonePal(cfg.pal[0], cfg.pal[1], cfg.pal[2], cfg.pal[3]), chosenBg);
   }
 
   // Slot 1: sk1_<element>, Slot 2: sk2_<archetype>, Slot 3: sk3_<element>

@@ -20,6 +20,7 @@ import {
   getMobWeaponSprite,
   getOrbitSprite,
   getProjectileSprite,
+  getSynergyProjectileSprite,
   HeroWeaponSpriteKind,
 } from './SpriteAtlas';
 
@@ -720,6 +721,11 @@ export class ArenaRenderer {
       drawPixelCircleOutline(ctx, ix, iy, ball.radius + 2, '#f6757a', true, -this.animTime * 4);
     }
 
+    if (ball.side === 'p1' && (ball.loadout.rebornCount ?? 0) > 0) {
+      drawPixelCircleOutline(ctx, ix, iy, ball.radius + 5, '#ffe07d', true, this.animTime * 6);
+      drawPixelCircleOutline(ctx, ix, iy, ball.radius + 8, '#c89b44', true, -this.animTime * 3.5);
+    }
+
     if (ball.isTelegraphingCast || ball.castFlash > 0) {
       const rx = Math.round(ball.x + Math.cos(ball.aimAngle) * (ball.radius + 7));
       const ry = Math.round(ball.y + Math.sin(ball.aimAngle) * (ball.radius + 7));
@@ -854,21 +860,44 @@ export class ArenaRenderer {
       ctx.restore();
     };
 
-    // === 1. GUERREIRO ===
+    // === 1. GUERREIRO (ESPADA, ESPADA GRANDE, SABRE, MACHADO, CLAVA, ALABARDA) ===
     if (cls === 'guerreiro') {
-      const isAxe = arch === 'machado';
-      const len = Math.round((isAxe ? 30 : 33) * scale);
+      const baseLen =
+        arch === 'alabarda'
+          ? 39
+          : arch === 'espada_grande'
+          ? 37
+          : arch === 'sabre'
+          ? 34
+          : arch === 'clava'
+          ? 30
+          : arch === 'machado'
+          ? 31
+          : 33;
+      const wKind: HeroWeaponSpriteKind =
+        arch === 'espada_grande'
+          ? 'greatsword'
+          : arch === 'sabre'
+          ? 'sabre'
+          : arch === 'clava'
+          ? 'club'
+          : arch === 'alabarda'
+          ? 'halberd'
+          : arch === 'machado'
+          ? 'axe'
+          : 'sword';
+      const len = Math.round(baseLen * scale);
       const outerR = ball.radius + len;
       drawSpinTrail(aim, outerR, wCol);
-      const mainSpr = getHeroWeaponSprite(isAxe ? 'axe' : 'sword', len, el, tier);
+      const mainSpr = getHeroWeaponSprite(wKind, len, el, tier);
       drawWeaponOnBody(ctx, mainSpr, ball.x, ball.y, aim, outerR, ball.spinDir);
 
       const oppA = aim + Math.PI;
       if (offKind === 'espada_sec') {
-        const oppLen = Math.round(28 * scale);
+        const oppLen = Math.round(29 * scale);
         const oppOuterR = ball.radius + oppLen;
         drawSpinTrail(oppA, oppOuterR, oCol);
-        const offSpr = getHeroWeaponSprite('offsword', oppLen, offEl, tier);
+        const offSpr = getHeroWeaponSprite(arch === 'sabre' ? 'sabre' : 'offsword', oppLen, offEl, tier);
         drawWeaponOnBody(ctx, offSpr, ball.x, ball.y, oppA, oppOuterR, ball.spinDir);
       } else if (offKind === 'escudo') {
         const shieldSpan = Math.round(8 * (0.88 + scale * 0.14));
@@ -879,23 +908,24 @@ export class ArenaRenderer {
       return;
     }
 
-    // === 2. ASSASSINO ===
+    // === 2. ASSASSINO (ADAGA, KATANA NINJA, GARRA) ===
     if (cls === 'assassino') {
       const toxic = offKind === 'veneno';
       const isClaw = arch === 'garra';
-      const len = Math.round((toxic ? 27 : 25) * scale);
+      const isKatana = arch === 'katana';
+      const len = Math.round((isKatana ? 31 : toxic ? 27 : 25) * scale);
       const outerR = ball.radius + len;
       drawSpinTrail(aim, outerR, toxic ? '#82f068' : wCol);
-      const kind: HeroWeaponSpriteKind = isClaw ? 'claws' : toxic ? 'toxic_dagger' : 'dagger';
+      const kind: HeroWeaponSpriteKind = isKatana ? 'katana' : isClaw ? 'claws' : toxic ? 'toxic_dagger' : 'dagger';
       const mainSpr = getHeroWeaponSprite(kind, len, el, tier);
       drawWeaponOnBody(ctx, mainSpr, ball.x, ball.y, aim, outerR, ball.spinDir);
 
       if (offKind === 'adaga_sec') {
         const oppA = aim + Math.PI;
-        const oppLen = Math.round(23 * scale);
+        const oppLen = Math.round((isKatana ? 26 : 23) * scale);
         const oppOuterR = ball.radius + oppLen;
         drawSpinTrail(oppA, oppOuterR, oCol);
-        const offSpr = getHeroWeaponSprite('dagger', oppLen, offEl, tier);
+        const offSpr = getHeroWeaponSprite(isKatana ? 'katana' : 'dagger', oppLen, offEl, tier);
         drawWeaponOnBody(ctx, offSpr, ball.x, ball.y, oppA, oppOuterR, ball.spinDir);
       } else if (toxic) {
         const vx = Math.round(ball.x + Math.cos(aim - 1.1) * (ball.radius + 5));
@@ -907,12 +937,14 @@ export class ArenaRenderer {
       return;
     }
 
-    // === 3. ATIRADOR ===
+    // === 3. ATIRADOR (ARCO, BESTA, PISTOLA RÚNICA) ===
     if (cls === 'atirador') {
-      const len = Math.round(22 * scale);
+      const len = Math.round((arch === 'pistola' ? 20 : 22) * scale);
       const outerR = ball.radius + len;
       drawSpinTrail(aim, outerR, wCol);
-      const bowSpr = getHeroWeaponSprite(arch === 'besta' ? 'crossbow' : 'bow', len, el, tier);
+      const rngKind: HeroWeaponSpriteKind =
+        arch === 'pistola' ? 'pistol' : arch === 'besta' ? 'crossbow' : 'bow';
+      const bowSpr = getHeroWeaponSprite(rngKind, len, el, tier);
       drawWeaponOnBody(ctx, bowSpr, ball.x, ball.y, aim, outerR, 1);
 
       const lx = Math.round(ball.x + Math.cos(aim + Math.PI) * (ball.radius + 5));
@@ -931,11 +963,17 @@ export class ArenaRenderer {
       return;
     }
 
-    // === 4. CONJURADOR ===
-    const staffLen = Math.round(18 * scale);
+    // === 4. CONJURADOR (CAJADO, CETRO, RELÍQUIA, BACKSWORD TAOÍSTA) ===
+    const staffLen = Math.round((arch === 'espada' ? 24 : 18) * scale);
     const staffOuterR = ball.radius + staffLen;
     const staffKind: HeroWeaponSpriteKind =
-      arch === 'cetro' ? 'scepter' : arch === 'reliquia' ? 'relic_staff' : 'staff';
+      arch === 'espada'
+        ? 'sword'
+        : arch === 'cetro'
+        ? 'scepter'
+        : arch === 'reliquia'
+        ? 'relic_staff'
+        : 'staff';
     const staffSpr = getHeroWeaponSprite(staffKind, staffLen, el, tier);
     drawWeaponOnBody(ctx, staffSpr, ball.x, ball.y, aim, staffOuterR, 1);
 
@@ -953,8 +991,20 @@ export class ArenaRenderer {
     const frame = Math.floor(this.animTime * 10) % 2;
 
     for (const p of projectiles) {
-      const spr = getProjectileSprite(p.style, p.element, frame);
-      const rot = p.style === 'wind_blade' ? p.age * 16 : p.angle;
+      const spr =
+        p.synergyFx && p.secondaryElement
+          ? getSynergyProjectileSprite(
+              p.synergyFx,
+              p.element,
+              p.secondaryElement,
+              frame,
+              p.synergyColor,
+              p.synergyColor2
+            )
+          : getProjectileSprite(p.style, p.element, frame);
+      const spinning =
+        p.style === 'wind_blade' || p.synergyFx === 'frost_star' || p.synergyFx === 'toxic_vortex';
+      const rot = spinning ? p.age * 16 : p.angle;
       blitRotated(ctx, spr.canvas, p.x, p.y, rot, spr.cx, spr.cy, 1, 1, p.visualScale ?? 1);
     }
   }

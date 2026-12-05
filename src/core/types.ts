@@ -10,9 +10,19 @@ export type ElementId =
   | 'sombra'
   | 'veneno';
 
-export type Rarity = 'comum' | 'raro' | 'epico' | 'lendario';
+export type Rarity = 'comum' | 'raro' | 'epico' | 'lendario' | 'mitico';
 
 export type HeroClassId = 'conjurador' | 'guerreiro' | 'atirador' | 'assassino';
+
+export type HeroAscensionId =
+  | 'necromante'
+  | 'feiticeiro'
+  | 'trojan'
+  | 'paladino'
+  | 'arqueiro_celeste'
+  | 'corsario'
+  | 'ninja'
+  | 'renegado';
 
 export type HeroSkinId =
   | 'padrao'
@@ -22,7 +32,7 @@ export type HeroSkinId =
   | 'valquiria'
   | 'soberano_dragao';
 
-export type EquipSlot = 'weapon' | 'grimoire' | 'armor' | 'ring' | 'amulet' | 'soul';
+export type EquipSlot = 'weapon' | 'grimoire' | 'helmet' | 'armor' | 'boots' | 'ring' | 'amulet' | 'soul';
 
 export type WeaponArchetype =
   | 'cajado'
@@ -30,10 +40,16 @@ export type WeaponArchetype =
   | 'cetro'
   | 'reliquia'
   | 'espada'
+  | 'espada_grande'
+  | 'sabre'
   | 'machado'
+  | 'clava'
+  | 'alabarda'
   | 'arco'
   | 'besta'
+  | 'pistola'
   | 'adaga'
+  | 'katana'
   | 'garra';
 
 export type OffhandKind =
@@ -131,7 +147,9 @@ export interface ShopOffer {
 export interface EquippedBuildIds {
   weaponUid: string;
   grimoireUid: string | null;
+  helmetUid: string | null;
   armorUid: string | null;
+  bootsUid: string | null;
   ringUid: string | null;
   amuletUid: string | null;
   soulUid: string | null;
@@ -147,6 +165,8 @@ export interface ColiseumTournamentState {
 export interface PlayerSaveData {
   playerName: string;
   heroClass: HeroClassId;
+  ascension?: HeroAscensionId | null;
+  rebornCount?: number;
   activeSkin: HeroSkinId;
   unlockedSkins: HeroSkinId[];
   heroLevel: number;
@@ -171,6 +191,8 @@ export interface PlayerSaveData {
 
 export interface CombatLoadout {
   heroClass?: HeroClassId;
+  ascension?: HeroAscensionId | null;
+  rebornCount?: number;
   skinId?: HeroSkinId;
   elementId: ElementId;
   grimoireElement?: ElementId;
@@ -216,6 +238,7 @@ export interface ActiveSkillDef {
   color: string;
   secondaryColor?: string;
   isSynergy?: boolean;
+  unlockLevel?: number;
   kind: 'offensive' | 'utility' | 'signature';
 }
 

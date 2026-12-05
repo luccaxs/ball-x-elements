@@ -6,6 +6,7 @@ import {
   ElementId,
   FloatingNumber,
   GroundHazard,
+  HeroAscensionId,
   ImpactFX,
   LightningBoltFX,
   LiveMode,
@@ -24,7 +25,7 @@ import { CasterBall, getMobWeaponHitbox, SpinningWeaponHitbox } from './CasterBa
 import { getDungeonMapTier } from './DungeonMapData';
 import { ELEMENT_LIST, getElement } from './ElementData';
 import { evaluateCounter } from './ElementMatrix';
-import { resolveElementSynergy } from './ElementSynergy';
+import { ElementSynergyDef, resolveElementSynergy } from './ElementSynergy';
 import { SpellProjectile } from './SpellSystem';
 import { ProgressStore } from './ProgressStore';
 import { ComputedSkillModifiers, computeSkillModifiers, SkillUpgradeAllocation } from './SkillUpgradeTree';
@@ -128,7 +129,8 @@ export class GameEngine {
       l.heroClass ?? 'conjurador',
       l.offhandKind,
       l.skillCooldownMult ?? 1.0,
-      l.skillUpgrades as Record<string, SkillUpgradeAllocation> | undefined
+      l.skillUpgrades as Record<string, SkillUpgradeAllocation> | undefined,
+      l.ascension
     );
   }
 
@@ -142,7 +144,8 @@ export class GameEngine {
       l.heroClass ?? this.store.data.heroClass,
       l.offhandKind,
       l.skillCooldownMult ?? 1.0,
-      l.skillUpgrades as Record<string, SkillUpgradeAllocation> | undefined
+      l.skillUpgrades as Record<string, SkillUpgradeAllocation> | undefined,
+      l.ascension
     );
   }
 
@@ -154,7 +157,8 @@ export class GameEngine {
       this.p1.loadout.archetype !== loadout.archetype ||
       this.p1.loadout.grimoireElement !== loadout.grimoireElement ||
       this.p1.loadout.offhandKind !== loadout.offhandKind ||
-      this.p1.loadout.heroClass !== loadout.heroClass;
+      this.p1.loadout.heroClass !== loadout.heroClass ||
+      this.p1.loadout.ascension !== loadout.ascension;
 
     this.p1.applyLiveLoadout(loadout);
     if (changedKit) {
@@ -184,6 +188,7 @@ export class GameEngine {
 
   public triggerActiveSkill(slot: 0 | 1 | 2): boolean {
     if (!this.p1 || !this.p1.alive || this.respawnTimer > 0) return false;
+    if (!this.store.isSkillSlotUnlocked(slot)) return false;
     return this.triggerActiveSkillFor(this.p1, slot);
   }
 
@@ -258,19 +263,33 @@ export class GameEngine {
       this.spawnImpact(caster.x, caster.y, 'crit', def.color, '#ffffff', 0.22);
     }
 
+    const asc = caster.loadout.ascension;
     const cls = caster.loadout.heroClass ?? 'conjurador';
-    if (cls !== 'conjurador') {
+    if (asc) {
+      this.executeAscensionSkill(asc, slot, caster, def.color, def.secondaryColor ?? pal.highlight, angle, sx, sy, tx, ty, mod);
+    } else if (cls !== 'conjurador') {
       this.executeClassActiveSkill(cls, slot, caster, def.color, def.secondaryColor ?? pal.highlight, angle, sx, sy, tx, ty, mod);
-    } else if (slot === 0) {
-      this.executeSkill1Offensive(caster, angle, sx, sy, tx, ty, mod);
-    } else if (slot === 1) {
-      this.executeSkill2Utility(caster, def.color, mod);
     } else {
       const syn = resolveElementSynergy(caster.elementId, caster.loadout.grimoireElement);
-      if (syn && !syn.isPureResonance) {
-        this.executeSynergySkill(caster, syn.fusedSkill.style, syn.color, syn.secondaryColor, angle, sx, sy, tx, ty, mod);
+      const hasFusion = Boolean(syn && !syn.isPureResonance);
+      if (slot === 0) {
+        if (hasFusion && syn) {
+          this.executeSynergySlot1(caster, syn, angle, sx, sy, tx, ty, mod);
+        } else {
+          this.executeSkill1Offensive(caster, angle, sx, sy, tx, ty, mod);
+        }
+      } else if (slot === 1) {
+        if (hasFusion && syn) {
+          this.executeSynergySlot2(caster, syn, mod);
+        } else {
+          this.executeSkill2Utility(caster, def.color, mod);
+        }
       } else {
-        this.executeSkill3Signature(caster, angle, sx, sy, tx, ty, mod);
+        if (hasFusion && syn) {
+          this.executeSynergySkill(caster, syn, angle, sx, sy, tx, ty, mod);
+        } else {
+          this.executeSkill3Signature(caster, angle, sx, sy, tx, ty, mod);
+        }
       }
     }
   }
@@ -309,6 +328,242 @@ export class GameEngine {
     };
   }
 
+  /**
+   * Executa as 24 Skills exclusivas das 8 Ascensões (Reborn)
+   */
+  private executeAscensionSkill(
+    asc: HeroAscensionId,
+    slot: 0 | 1 | 2,
+    caster: CasterBall,
+    c1: string,
+    c2: string,
+    angle: number,
+    sx: number,
+    sy: number,
+    tx: number,
+    ty: number,
+    mod: ComputedSkillModifiers
+  ): void {
+    const el = caster.elementId;
+    const el2 = caster.loadout.grimoireElement ?? el;
+    const elSyn = resolveElementSynergy(el, caster.loadout.grimoireElement);
+    const fx = elSyn?.fxStyle ?? 'eclipse_crescent';
+    const side = caster.side;
+    const skMult = (caster.loadout.skillPowerMult ?? 1.0) * mod.powerMult * 1.18;
+    const sz = mod.sizeMult * 1.08;
+    const kbMult = mod.utilityMult;
+    const baseDmg = Math.max(10, Math.round(caster.scaledPrimaryDamage * skMult));
+
+    // 1. NECROMANTE (Espectros + Dreno + Vórtice Abissal)
+    if (asc === 'necromante') {
+      if (slot === 0) {
+        this.audio.playCast('sombra');
+        for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
+          this.projectiles.push(
+            new SpellProjectile({
+              owner: side, element: 'sombra', secondaryElement: el2, style: 'void_orb',
+              synergyFx: 'toxic_vortex', synergyColor: c1, synergyColor2: c2,
+              x: sx, y: sy, vx: Math.cos(a) * 215, vy: Math.sin(a) * 215,
+              radius: Math.round(9 * sz), visualScale: sz * 1.12, bouncesLeft: 1 + mod.extraBounces,
+              damage: Math.round(baseDmg * 1.3), life: 2.3,
+            })
+          );
+        }
+        caster.heal(Math.max(3, Math.round(baseDmg * 0.16)));
+      } else if (slot === 1) {
+        this.audio.playHeal();
+        const sh = caster.addShield(Math.round((28 + caster.maxHp * 0.14) * skMult));
+        if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} OSSO`, c1);
+        const cnt = 3 + mod.extraCount;
+        const life = Number((4.5 * kbMult).toFixed(2));
+        for (let i = 0; i < cnt; i++) {
+          this.orbitBlades.push({
+            owner: side, angle: (Math.PI * 2 * i) / cnt, radius: Math.round(32 * sz), speed: 7.4,
+            damage: Math.round(baseDmg * 0.48), element: 'sombra', color: c1, secondaryColor: c2,
+            life, maxLife: life, hitCooldown: 0, style: 'rune',
+          });
+        }
+      } else {
+        this.audio.playUltimate();
+        this.spawnHazard('gravity', side, 'sombra', tx, ty, Math.round(36 * sz), 3.2 * kbMult);
+        this.spawnMagicCircle(tx, ty, Math.round(46 * sz), c1, c2, 0.75);
+        this.applyAreaDamageAround(caster, tx, ty, Math.round(62 * sz), Math.round(baseDmg * 1.25), 'sombra', Math.round(90 * kbMult));
+        const cnt = 4 + mod.extraCount;
+        for (let i = 0; i < cnt; i++) {
+          const a = angle + (Math.PI * 2 * i) / cnt;
+          this.projectiles.push(
+            new SpellProjectile({
+              owner: side, element: 'sombra', secondaryElement: el2, style: 'singularity',
+              synergyFx: 'eclipse_crescent', synergyColor: c1, synergyColor2: c2,
+              x: sx, y: sy, vx: Math.cos(a) * 195, vy: Math.sin(a) * 195,
+              radius: Math.round(9 * sz), visualScale: sz * 1.15, bouncesLeft: 1 + mod.extraBounces,
+              damage: Math.round(baseDmg * 0.65), life: 2.3,
+            })
+          );
+        }
+        caster.heal(Math.round(caster.maxHp * 0.14));
+      }
+      return;
+    }
+
+    // 2. FEITICEIRO (Taoísta de Fogo/Água — Tornado + Estigma + Julgamento!)
+    if (asc === 'feiticeiro') {
+      if (slot === 0) {
+        this.audio.playCast('fogo');
+        for (const a of this.getSpreadAngles(angle, 1 + mod.extraCount)) {
+          this.projectiles.push(
+            new SpellProjectile({
+              owner: side, element: el, secondaryElement: el2, style: 'plasma_orb',
+              synergyFx: 'magma_core', synergyColor: c1, synergyColor2: c2,
+              x: sx, y: sy, vx: Math.cos(a) * 225, vy: Math.sin(a) * 225,
+              radius: Math.round(9 * sz), visualScale: sz * 1.14, bouncesLeft: 1 + mod.extraBounces,
+              damage: Math.round(baseDmg * 0.92), life: 2.2,
+            })
+          );
+        }
+      } else if (slot === 1) {
+        this.audio.playHeal();
+        const h = caster.heal(Math.round(caster.maxHp * 0.18 * skMult));
+        const sh = caster.addShield(Math.round((24 + caster.maxHp * 0.1) * skMult));
+        if (h > 0) this.spawnFloat(caster.x, caster.y - 14, `+${h} CURA`, '#7cf0a8');
+        if (sh > 0) this.spawnFloat(caster.x, caster.y - 24, `+${sh} ESC`, c2);
+        caster.clearStatus('freeze');
+        caster.clearStatus('burn');
+        caster.clearStatus('poison');
+        caster.addStatus('haste', 3.6 * kbMult);
+        caster.addUltCharge(24);
+      } else {
+        this.audio.playUltimate();
+        const drops = 3 + mod.extraCount;
+        for (let i = 0; i < drops; i++) {
+          this.delayedActions.push({
+            timer: i * 0.16,
+            run: () => {
+              if (!caster.alive) return;
+              const pt = this.projectPointInDirection(caster.x, caster.y, caster.aimAngle + (i - 1) * 0.25, 76);
+              this.spawnSkyStrike(pt.x, pt.y, c1, c2, 'meteor', Math.round(30 * sz));
+              this.applyAreaDamageAround(caster, pt.x, pt.y, Math.round(52 * sz), Math.round(baseDmg * 0.92), el, Math.round(100 * kbMult));
+              this.fireDirectionalLightning(caster, caster.aimAngle, Math.round(baseDmg * 0.62), true, c2, '#ffffff');
+            },
+          });
+        }
+      }
+      return;
+    }
+
+    // 3. TROJAN (Scent Sword + Ciclone + Fúria de Hércules!)
+    if (asc === 'trojan') {
+      if (slot === 0) {
+        this.audio.playHit(true);
+        this.spawnSlashArc(caster.x, caster.y, Math.round(58 * sz), angle - 1.3, angle + 1.3, c1, c2, Math.round(8 * sz), 0.26);
+        this.applyConeSlashDamage(caster, angle, Math.round(68 * sz), 1.35, Math.round(baseDmg * 1.4), el, Math.round(115 * kbMult));
+        for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
+          this.projectiles.push(
+            new SpellProjectile({
+              owner: side, element: el, secondaryElement: el2, style: 'wind_blade',
+              synergyFx: 'eclipse_crescent', synergyColor: c1, synergyColor2: c2,
+              x: sx, y: sy, vx: Math.cos(a) * 265, vy: Math.sin(a) * 265,
+              radius: Math.round(9 * sz), visualScale: sz * 1.18, bouncesLeft: 1 + mod.extraBounces,
+              damage: Math.round(baseDmg * 0.85), life: 1.4,
+            })
+          );
+        }
+      } else if (slot === 1) {
+        this.executeClassActiveSkill('guerreiro', 1, caster, c1, c2, angle, sx, sy, tx, ty, mod);
+      } else {
+        this.audio.playUltimate();
+        const tgt = this.findNearestTargetFor(caster) ?? { x: tx, y: ty };
+        this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.78, c1);
+        this.spawnSkyStrike(caster.x, caster.y, c1, c2, 'pillar', Math.round(42 * sz));
+        this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(72 * sz), Math.round(baseDmg * 1.45), el, Math.round(145 * kbMult));
+        const cnt = 5 + mod.extraCount;
+        const life = Number((4.8 * kbMult).toFixed(2));
+        for (let i = 0; i < cnt; i++) {
+          this.orbitBlades.push({
+            owner: side, angle: (Math.PI * 2 * i) / cnt, radius: Math.round(35 * sz), speed: 9.6,
+            damage: Math.round(baseDmg * 0.56), element: i % 2 === 0 ? el : el2,
+            color: c1, secondaryColor: c2, life, maxLife: life, hitCooldown: 0, style: 'sword',
+          });
+        }
+      }
+      return;
+    }
+
+    // 4. PALADINO (Corte Sagrado + Escudo da Fé + Superman!)
+    if (asc === 'paladino') {
+      if (slot === 0) {
+        this.executeClassActiveSkill('guerreiro', 0, caster, c1, c2, angle, sx, sy, tx, ty, mod);
+        caster.addShield(Math.round((16 + caster.maxHp * 0.06) * skMult));
+      } else if (slot === 1) {
+        caster.clearStatus('freeze');
+        caster.clearStatus('burn');
+        caster.clearStatus('poison');
+        this.executeClassActiveSkill('guerreiro', 1, caster, c1, c2, angle, sx, sy, tx, ty, mod);
+      } else {
+        caster.addStatus('haste', 4.5 * kbMult);
+        this.executeClassActiveSkill('guerreiro', 2, caster, c1, c2, angle, sx, sy, tx, ty, { ...mod, extraCount: mod.extraCount + 1 });
+      }
+      return;
+    }
+
+    // 5. ARQUEIRO CELESTE (Scatter Shot 5x + Fly + Rapid Fire 14x!)
+    if (asc === 'arqueiro_celeste') {
+      if (slot === 0) {
+        this.audio.playCast('vento');
+        const fan = 5 + mod.extraCount;
+        for (let i = 0; i < fan; i++) {
+          const off = (i - (fan - 1) * 0.5) * 0.16;
+          this.projectiles.push(
+            new SpellProjectile({
+              owner: side, element: el, secondaryElement: el2, style: 'crystal_shard',
+              synergyFx: fx, synergyColor: c1, synergyColor2: c2,
+              x: sx, y: sy, vx: Math.cos(angle + off) * 300, vy: Math.sin(angle + off) * 300,
+              radius: Math.round(6 * sz), visualScale: sz * 1.08, bouncesLeft: 1 + mod.extraBounces,
+              damage: Math.round(baseDmg * 0.62), life: 2.1,
+            })
+          );
+        }
+      } else if (slot === 1) {
+        this.executeClassActiveSkill('atirador', 1, caster, c1, c2, angle, sx, sy, tx, ty, { ...mod, extraCount: mod.extraCount + 1 });
+      } else {
+        this.executeClassActiveSkill('atirador', 2, caster, c1, c2, angle, sx, sy, tx, ty, { ...mod, extraCount: mod.extraCount + 2 });
+      }
+      return;
+    }
+
+    // 6. CORSÁRIO (Canhão + Dash + Bombardeio Orbital!)
+    if (asc === 'corsario') {
+      if (slot === 0) {
+        this.audio.playCast('fogo');
+        this.screenShake = Math.max(this.screenShake, 0.11);
+        for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
+          this.fireBeam(caster, a, Math.round(baseDmg * 1.55), c1, c2, Math.round(8 * sz));
+          this.projectiles.push(
+            new SpellProjectile({
+              owner: side, element: el, secondaryElement: el2, style: 'plasma_orb',
+              synergyFx: 'plasma_spear', synergyColor: c1, synergyColor2: c2,
+              x: sx, y: sy, vx: Math.cos(a) * 285, vy: Math.sin(a) * 285,
+              radius: Math.round(8 * sz), visualScale: sz * 1.12, bouncesLeft: mod.extraBounces,
+              damage: Math.round(baseDmg * 0.72), life: 1.9,
+            })
+          );
+        }
+      } else if (slot === 1) {
+        this.executeClassActiveSkill('atirador', 1, caster, c1, c2, angle, sx, sy, tx, ty, mod);
+      } else {
+        this.executeClassActiveSkill('atirador', 2, caster, c1, c2, angle, sx, sy, tx, ty, { ...mod, extraCount: mod.extraCount + 1 });
+      }
+      return;
+    }
+
+    // 7 & 8. NINJA / RENEGADO (Twofold Blades / Golpe Traiçoeiro + Shurikens/Manto + Clones/Sentença!)
+    this.executeClassActiveSkill('assassino', slot, caster, c1, c2, angle, sx, sy, tx, ty, {
+      ...mod,
+      extraCount: mod.extraCount + (slot === 2 ? 1 : 0),
+      powerMult: Number((mod.powerMult * 1.15).toFixed(2)),
+    });
+  }
+
   private executeClassActiveSkill(
     cls: 'guerreiro' | 'atirador' | 'assassino',
     slot: 0 | 1 | 2,
@@ -323,6 +578,11 @@ export class GameEngine {
     mod: ComputedSkillModifiers
   ): void {
     const el = caster.elementId;
+    const el2 = caster.loadout.grimoireElement ?? el;
+    const elSyn = resolveElementSynergy(el, caster.loadout.grimoireElement);
+    const synC1 = elSyn?.color ?? c1;
+    const synC2 = elSyn?.secondaryColor ?? c2;
+    const synFx = elSyn?.fxStyle ?? 'plasma_spear';
     const side = caster.side;
     const skMult = (caster.loadout.skillPowerMult ?? 1.0) * mod.powerMult;
     const sz = mod.sizeMult;
@@ -337,12 +597,36 @@ export class GameEngine {
           this.audio.playHit(true);
           this.screenShake = Math.max(this.screenShake, 0.1);
           if (dual) {
-            this.spawnSlashArc(caster.x, caster.y, Math.round(52 * sz), ang - 1.25, ang + 1.25, c1, '#ffffff', Math.round(7 * sz), 0.24);
-            this.spawnSlashArc(caster.x, caster.y, Math.round(46 * sz), ang + 1.25, ang - 1.25, c2, '#ffffff', Math.round(6 * sz), 0.26);
+            this.spawnSlashArc(caster.x, caster.y, Math.round(52 * sz), ang - 1.25, ang + 1.25, synC1, synC2, Math.round(7 * sz), 0.24);
+            this.spawnSlashArc(caster.x, caster.y, Math.round(46 * sz), ang + 1.25, ang - 1.25, synC2, '#ffffff', Math.round(6 * sz), 0.26);
             this.applyConeSlashDamage(caster, ang, Math.round(64 * sz), 1.35, Math.round(baseDmg * 1.35 * scaleDmg), el, Math.round(110 * kbMult));
           } else {
-            this.spawnSlashArc(caster.x, caster.y, Math.round(56 * sz), ang - 1.35, ang + 1.35, c1, '#ffffff', Math.round(8 * sz), 0.26);
+            this.spawnSlashArc(caster.x, caster.y, Math.round(56 * sz), ang - 1.35, ang + 1.35, synC1, synC2, Math.round(8 * sz), 0.26);
             this.applyConeSlashDamage(caster, ang, Math.round(68 * sz), 1.45, Math.round(baseDmg * 1.32 * scaleDmg), el, Math.round(155 * kbMult));
+          }
+          // Onda de corte elemental da Sinergia da Arma + Mão Secundária!
+          if (elSyn) {
+            this.projectiles.push(
+              new SpellProjectile({
+                owner: side,
+                element: el,
+                secondaryElement: el2,
+                style: 'wind_blade',
+                synergyFx: synFx,
+                synergyColor: synC1,
+                synergyColor2: synC2,
+                x: sx,
+                y: sy,
+                vx: Math.cos(ang) * 215,
+                vy: Math.sin(ang) * 215,
+                radius: Math.round(8 * sz),
+                visualScale: sz * 1.05,
+                bouncesLeft: mod.extraBounces,
+                damage: Math.round(baseDmg * 0.55 * scaleDmg),
+                life: 0.75,
+                knockback: Math.round(85 * kbMult),
+              })
+            );
           }
         };
         doSlash(angle, 1);
@@ -363,15 +647,15 @@ export class GameEngine {
         }
         const homingPt = this.findNearestTargetFor(caster) ?? { x: tx, y: ty };
         if (dual) {
-          this.dashWithAfterimages(caster, homingPt.x, homingPt.y, 0.72, c1);
+          this.dashWithAfterimages(caster, homingPt.x, homingPt.y, 0.72, synC1);
           caster.addStatus('haste', 3.4 * kbMult);
-          this.spawnSlashArc(caster.x, caster.y, Math.round(44 * sz), 0, Math.PI * 2, c1, '#ffffff', Math.round(6 * sz), 0.24);
+          this.spawnSlashArc(caster.x, caster.y, Math.round(44 * sz), 0, Math.PI * 2, synC1, synC2, Math.round(6 * sz), 0.24);
           this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(56 * sz), Math.round(baseDmg * 1.15), el, Math.round(95 * kbMult));
         } else {
           const sh = caster.addShield(Math.round((30 + caster.maxHp * 0.14) * skMult));
-          if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, '#73eff7');
-          this.dashWithAfterimages(caster, homingPt.x, homingPt.y, 0.64, c1);
-          this.spawnShockwave(caster.x, caster.y, Math.round(58 * sz), c1, '#ffffff');
+          if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, synC1);
+          this.dashWithAfterimages(caster, homingPt.x, homingPt.y, 0.64, synC1);
+          this.spawnShockwave(caster.x, caster.y, Math.round(58 * sz), synC1, synC2);
           this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(64 * sz), Math.round(baseDmg * 1.08), el, Math.round(160 * kbMult));
         }
         if (mod.extraCount > 0) {
@@ -379,8 +663,8 @@ export class GameEngine {
             timer: 0.16,
             run: () => {
               if (!caster.alive) return;
-              this.spawnShockwave(caster.x, caster.y, Math.round(52 * sz), c2, '#ffffff');
-              this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(54 * sz), Math.round(baseDmg * 0.75), el, Math.round(90 * kbMult));
+              this.spawnShockwave(caster.x, caster.y, Math.round(52 * sz), synC2, '#ffffff');
+              this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(54 * sz), Math.round(baseDmg * 0.75), el2, Math.round(90 * kbMult));
             },
           });
         }
@@ -388,11 +672,11 @@ export class GameEngine {
         this.audio.playUltimate();
         this.screenShake = Math.max(this.screenShake, 0.14);
         const bladeCount = (dual ? 4 : 3) + mod.extraCount;
-        this.spawnSlashArc(caster.x, caster.y, Math.round(58 * sz), 0, Math.PI * 2, c1, '#ffffff', Math.round(7 * sz), 0.3);
+        this.spawnSlashArc(caster.x, caster.y, Math.round(58 * sz), 0, Math.PI * 2, synC1, synC2, Math.round(7 * sz), 0.3);
         if (!dual) {
           const sh = caster.addShield(Math.round((26 + caster.maxHp * 0.1) * skMult));
-          if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, '#ffe07d');
-          this.spawnSkyStrike(tx, ty, c2, c1, 'pillar', Math.round(34 * sz));
+          if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, synC2);
+          this.spawnSkyStrike(tx, ty, synC2, synC1, 'pillar', Math.round(34 * sz));
         }
         this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(64 * sz), Math.round(baseDmg * 1.15), el, Math.round(120 * kbMult));
         const bladeLife = Number((4.5 * kbMult).toFixed(2));
@@ -403,9 +687,9 @@ export class GameEngine {
             radius: Math.round((dual ? 34 : 30) * (0.9 + sz * 0.12)),
             speed: dual ? 8.8 : 6.2,
             damage: Math.max(6, Math.round(baseDmg * (dual ? 0.5 : 0.46))),
-            element: el,
-            color: c1,
-            secondaryColor: c2,
+            element: i % 2 === 0 ? el : el2,
+            color: synC1,
+            secondaryColor: synC2,
             life: bladeLife,
             maxLife: bladeLife,
             hitCooldown: 0,
@@ -424,9 +708,9 @@ export class GameEngine {
           this.screenShake = Math.max(this.screenShake, 0.09);
           const beamAngles = this.getSpreadAngles(angle, mod.extraCount);
           for (const a of beamAngles) {
-            this.fireBeam(caster, a, Math.round(baseDmg * 1.55), c1, '#ffffff', Math.round(7 * sz));
+            this.fireBeam(caster, a, Math.round(baseDmg * 1.55), synC1, synC2, Math.round(7 * sz));
           }
-          this.spawnImpact(sx, sy, 'crit', c1, '#ffffff', 0.2);
+          this.spawnImpact(sx, sy, 'crit', synC1, synC2, 0.22);
         } else {
           const fanCount = 3 + mod.extraCount;
           const step = 0.2;
@@ -436,13 +720,17 @@ export class GameEngine {
               new SpellProjectile({
                 owner: side,
                 element: el,
+                secondaryElement: el2,
                 style: 'crystal_shard',
+                synergyFx: elSyn ? synFx : undefined,
+                synergyColor: synC1,
+                synergyColor2: synC2,
                 x: sx,
                 y: sy,
                 vx: Math.cos(angle + off) * 295,
                 vy: Math.sin(angle + off) * 295,
-                radius: Math.round(5 * sz),
-                visualScale: sz,
+                radius: Math.round(6 * sz),
+                visualScale: sz * 1.05,
                 bouncesLeft: mod.extraBounces,
                 damage: Math.round(baseDmg * 0.72),
                 life: 2.1,
@@ -458,12 +746,12 @@ export class GameEngine {
           caster.clearStatus('poison');
         }
         const perp = angle + (Math.random() < 0.5 ? Math.PI * 0.65 : -Math.PI * 0.65);
-        this.dashWithAfterimages(caster, caster.x + Math.cos(perp) * 46 * sz, caster.y + Math.sin(perp) * 46 * sz, 1.0, c1);
+        this.dashWithAfterimages(caster, caster.x + Math.cos(perp) * 46 * sz, caster.y + Math.sin(perp) * 46 * sz, 1.0, synC1);
         caster.addStatus('haste', 3.2 * kbMult);
         if (sniper) {
           caster.addUltCharge(18);
           for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
-            this.fireBeam(caster, a, Math.round(baseDmg * 1.0), c1, '#ffffff', Math.round(4 * sz));
+            this.fireBeam(caster, a, Math.round(baseDmg * 1.0), synC1, synC2, Math.round(4 * sz));
           }
         } else {
           const fanCount = 3 + mod.extraCount;
@@ -473,13 +761,17 @@ export class GameEngine {
               new SpellProjectile({
                 owner: side,
                 element: el,
+                secondaryElement: el2,
                 style: 'crystal_shard',
+                synergyFx: elSyn ? synFx : undefined,
+                synergyColor: synC1,
+                synergyColor2: synC2,
                 x: caster.x,
                 y: caster.y,
                 vx: Math.cos(angle + off) * 280,
                 vy: Math.sin(angle + off) * 280,
-                radius: Math.round(5 * sz),
-                visualScale: sz,
+                radius: Math.round(6 * sz),
+                visualScale: sz * 1.05,
                 bouncesLeft: mod.extraBounces,
                 damage: Math.round(baseDmg * 0.6),
                 life: 2.0,
@@ -489,14 +781,14 @@ export class GameEngine {
         }
       } else {
         this.audio.playUltimate();
-        this.spawnMagicCircle(tx, ty, Math.round(46 * sz), c1, c2, 0.9);
+        this.spawnMagicCircle(tx, ty, Math.round(46 * sz), synC1, synC2, 0.9);
         if (sniper) {
-          this.spawnSkyStrike(tx, ty, c1, c2, 'pillar', Math.round(40 * sz));
+          this.spawnSkyStrike(tx, ty, synC1, synC2, 'pillar', Math.round(40 * sz));
           this.applyAreaDamageAround(caster, tx, ty, Math.round(54 * sz), Math.round(baseDmg * 1.2), el, Math.round(90 * kbMult));
           const bCount = 3 + mod.extraCount;
           for (let i = 0; i < bCount; i++) {
             const o = (i - (bCount - 1) * 0.5) * 0.14;
-            this.fireBeam(caster, angle + o, Math.round(baseDmg * 0.78), c1, '#ffffff', Math.round(5 * sz));
+            this.fireBeam(caster, angle + o, Math.round(baseDmg * 0.78), i % 2 === 0 ? synC1 : synC2, '#ffffff', Math.round(5 * sz));
           }
         } else {
           const arrowCount = 8 + mod.extraCount * 3;
@@ -508,10 +800,10 @@ export class GameEngine {
                 const spread = 66 * sz;
                 const rx = Math.max(BOUNDS.left + 16, Math.min(BOUNDS.right - 16, tx + (Math.random() - 0.5) * spread));
                 const ry = Math.max(BOUNDS.top + 16, Math.min(BOUNDS.bottom - 16, ty + (Math.random() - 0.5) * spread));
-                this.spawnSkyStrike(rx, ry, c1, c2, 'arrow', Math.round(22 * sz));
-                this.spawnImpact(rx, ry, 'hit', c1, '#ffffff', 0.18);
+                this.spawnSkyStrike(rx, ry, synC1, synC2, 'arrow', Math.round(22 * sz));
+                this.spawnImpact(rx, ry, 'hit', synC1, synC2, 0.2);
                 this.audio.playHit(i % 2 === 0);
-                this.applyAreaDamageAround(caster, rx, ry, Math.round(34 * sz), Math.round(baseDmg * 0.46), el, Math.round(35 * kbMult));
+                this.applyAreaDamageAround(caster, rx, ry, Math.round(34 * sz), Math.round(baseDmg * 0.46), i % 2 === 0 ? el : el2, Math.round(35 * kbMult));
               },
             });
           }
@@ -520,17 +812,17 @@ export class GameEngine {
       return;
     }
 
-    // ASSASSINO — Habilidades de TELEPORTE são teleguiadas diretamente no inimigo!
+    // ASSASSINO — Habilidades de TELEPORTE com cores e animações da Sinergia ativa!
     const toxic = offKind === 'veneno';
     if (slot === 0) {
       const doBlinkSlash = (scaleDmg = 1) => {
         this.audio.playHit(true);
         const tgt = this.findNearestTargetFor(caster) ?? { x: tx, y: ty };
         const tpAng = Math.atan2(tgt.y - caster.y, tgt.x - caster.x);
-        this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.86, c1);
-        this.spawnSlashArc(tgt.x, tgt.y, Math.round(38 * sz), tpAng - 0.9, tpAng + 0.9, c1, '#ffffff', Math.round(7 * sz), 0.24);
-        this.spawnSlashArc(tgt.x, tgt.y, Math.round(38 * sz), tpAng + Math.PI - 0.9, tpAng + Math.PI + 0.9, c2, '#ffffff', Math.round(7 * sz), 0.24);
-        this.spawnImpact(tgt.x, tgt.y, 'crit', c1, c2, 0.24);
+        this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.86, synC1);
+        this.spawnSlashArc(tgt.x, tgt.y, Math.round(38 * sz), tpAng - 0.9, tpAng + 0.9, synC1, synC2, Math.round(7 * sz), 0.24);
+        this.spawnSlashArc(tgt.x, tgt.y, Math.round(38 * sz), tpAng + Math.PI - 0.9, tpAng + Math.PI + 0.9, synC2, '#ffffff', Math.round(7 * sz), 0.24);
+        this.spawnImpact(tgt.x, tgt.y, 'crit', synC1, synC2, 0.26);
         if (toxic) this.spawnHazard('acid', side, 'veneno', tgt.x, tgt.y, Math.round(26 * sz), 2.6 * kbMult);
         this.applyAreaDamageAround(caster, tgt.x, tgt.y, Math.round(46 * sz), Math.round(baseDmg * 1.4 * scaleDmg), toxic ? 'veneno' : el, Math.round(75 * kbMult));
       };
@@ -560,9 +852,9 @@ export class GameEngine {
           radius: Math.round(30 * (0.9 + sz * 0.12)),
           speed: 10.2,
           damage: Math.max(5, Math.round(baseDmg * 0.45)),
-          element: toxic ? 'veneno' : el,
-          color: c1,
-          secondaryColor: c2,
+          element: i % 2 === 0 ? (toxic ? 'veneno' : el) : el2,
+          color: synC1,
+          secondaryColor: synC2,
           life: dagLife,
           maxLife: dagLife,
           hitCooldown: 0,
@@ -579,16 +871,16 @@ export class GameEngine {
             if (!caster.alive) return;
             const tgt = this.findNearestTargetFor(caster) ?? this.projectPointInDirection(caster.x, caster.y, caster.aimAngle, 64);
             const dashAng = Math.atan2(tgt.y - caster.y, tgt.x - caster.x);
-            this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.88, step % 2 === 0 ? c1 : c2);
-            this.spawnSlashArc(tgt.x, tgt.y, Math.round(42 * sz), dashAng - 1.1, dashAng + 1.1, c1, '#ffffff', Math.round(7 * sz), 0.24);
-            this.spawnImpact(tgt.x, tgt.y, step === steps - 1 ? 'burst' : 'crit', c1, c2, 0.24);
+            this.dashWithAfterimages(caster, tgt.x, tgt.y, 0.88, step % 2 === 0 ? synC1 : synC2);
+            this.spawnSlashArc(tgt.x, tgt.y, Math.round(42 * sz), dashAng - 1.1, dashAng + 1.1, synC1, synC2, Math.round(7 * sz), 0.24);
+            this.spawnImpact(tgt.x, tgt.y, step === steps - 1 ? 'burst' : 'crit', synC1, synC2, 0.24);
             if (toxic) this.spawnHazard('acid', side, 'veneno', tgt.x, tgt.y, Math.round(26 * sz), 2.6 * kbMult);
             this.audio.playHit(true);
             this.screenShake = Math.max(this.screenShake, 0.09);
             const hitDmg = Math.round(baseDmg * (step === steps - 1 ? 1.02 : 0.68));
-            this.applyAreaDamageAround(caster, tgt.x, tgt.y, Math.round(46 * sz), hitDmg, toxic ? 'veneno' : el, Math.round(70 * kbMult));
+            this.applyAreaDamageAround(caster, tgt.x, tgt.y, Math.round(46 * sz), hitDmg, step % 2 === 0 ? el : el2, Math.round(70 * kbMult));
             if (step === steps - 1) {
-              this.spawnSkyStrike(tgt.x, tgt.y, c1, c2, 'pillar', Math.round(32 * sz));
+              this.spawnSkyStrike(tgt.x, tgt.y, synC1, synC2, 'pillar', Math.round(32 * sz));
             }
           },
         });
@@ -816,11 +1108,13 @@ export class GameEngine {
     }
   }
 
-  private executeSynergySkill(
+  /**
+   * REWORK SINERGIA — SLOT 1 (Ofensiva Fundida):
+   * Usa sprites animados bicolores exclusivos (`synergyFx`) + efeitos dos 2 elementos!
+   */
+  private executeSynergySlot1(
     caster: CasterBall,
-    style: string,
-    c1: string,
-    c2: string,
+    syn: ElementSynergyDef,
     angle: number,
     sx: number,
     sy: number,
@@ -828,7 +1122,232 @@ export class GameEngine {
     ty: number,
     mod: ComputedSkillModifiers
   ): void {
-    const el = caster.elementId;
+    const el1 = syn.elements[0];
+    const el2 = syn.elements[1];
+    const side = caster.side;
+    const skMult = (caster.loadout.skillPowerMult ?? 1.0) * mod.powerMult;
+    const sz = mod.sizeMult;
+    const kbMult = mod.utilityMult;
+    const dmg = Math.max(8, Math.round(caster.scaledPrimaryDamage * 1.24 * skMult));
+    const fanAngles = this.getSpreadAngles(angle, mod.extraCount);
+    const fx = syn.fxStyle;
+
+    this.audio.playCast(el1);
+    this.spawnSlashArc(caster.x, caster.y, Math.round(36 * sz), angle - 0.85, angle + 0.85, syn.color, syn.secondaryColor, Math.round(5 * sz), 0.22);
+    this.spawnBurst(sx, sy, syn.color, syn.secondaryColor, 8);
+
+    if (fx === 'plasma_spear') {
+      for (const a of fanAngles) {
+        this.fireBeam(caster, a, Math.round(dmg * 0.7), syn.color, syn.secondaryColor, Math.round(5 * sz));
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: side,
+            element: el1,
+            secondaryElement: el2,
+            style: 'solar_bolt',
+            synergyFx: 'plasma_spear',
+            synergyColor: syn.color,
+            synergyColor2: syn.secondaryColor,
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 245,
+            vy: Math.sin(a) * 245,
+            radius: Math.round(8 * sz),
+            visualScale: sz * 1.08,
+            bouncesLeft: mod.extraBounces,
+            damage: Math.round(dmg * 0.72),
+            life: 2.1,
+            knockback: Math.round(90 * kbMult),
+          })
+        );
+      }
+      return;
+    }
+
+    if (fx === 'magma_core') {
+      this.spawnSkyStrike(tx, ty, syn.color, syn.secondaryColor, 'meteor', Math.round(24 * sz));
+      this.applyAreaDamageAround(caster, tx, ty, Math.round(38 * sz), Math.round(dmg * 0.55), el2, Math.round(65 * kbMult));
+      for (const a of fanAngles) {
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: side,
+            element: el1,
+            secondaryElement: el2,
+            style: 'plasma_orb',
+            synergyFx: 'magma_core',
+            synergyColor: syn.color,
+            synergyColor2: syn.secondaryColor,
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 205,
+            vy: Math.sin(a) * 205,
+            radius: Math.round(9 * sz),
+            visualScale: sz * 1.1,
+            bouncesLeft: mod.extraBounces,
+            damage: Math.round(dmg * 0.85),
+            life: 2.2,
+            knockback: Math.round(110 * kbMult),
+          })
+        );
+      }
+      return;
+    }
+
+    if (fx === 'eclipse_crescent') {
+      this.spawnSlashArc(caster.x, caster.y, Math.round(52 * sz), angle - 1.15, angle + 1.15, syn.secondaryColor, syn.color, Math.round(7 * sz), 0.28);
+      for (const a of fanAngles) {
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: side,
+            element: el1,
+            secondaryElement: el2,
+            style: 'void_orb',
+            synergyFx: 'eclipse_crescent',
+            synergyColor: syn.color,
+            synergyColor2: syn.secondaryColor,
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * 218,
+            vy: Math.sin(a) * 218,
+            radius: Math.round(9 * sz),
+            visualScale: sz * 1.12,
+            bouncesLeft: 1 + mod.extraBounces,
+            damage: dmg,
+            life: 2.2,
+            knockback: Math.round(85 * kbMult),
+          })
+        );
+      }
+      caster.heal(Math.max(2, Math.round(dmg * 0.16)));
+      return;
+    }
+
+    // steam_crest / frost_star / toxic_vortex
+    const spd = fx === 'frost_star' ? 232 : fx === 'steam_crest' ? 200 : 190;
+    const baseBounce = fx === 'frost_star' ? 2 : fx === 'steam_crest' ? 1 : 0;
+    const styleFallback = fx === 'frost_star' ? 'ice_shard' : fx === 'steam_crest' ? 'water_wave' : 'acid_glob';
+    for (const a of fanAngles) {
+      this.projectiles.push(
+        new SpellProjectile({
+          owner: side,
+          element: el1,
+          secondaryElement: el2,
+          style: styleFallback,
+          synergyFx: fx,
+          synergyColor: syn.color,
+          synergyColor2: syn.secondaryColor,
+          x: sx,
+          y: sy,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          radius: Math.round(9 * sz),
+          visualScale: sz * 1.1,
+          bouncesLeft: baseBounce + mod.extraBounces,
+          damage: dmg,
+          life: 2.3,
+          knockback: Math.round(115 * kbMult),
+        })
+      );
+    }
+  }
+
+  /**
+   * REWORK SINERGIA — SLOT 2 (Utilitária / Tática Fundida):
+   * Círculo rúnico bicolor + efeito defensivo/tático próprio da Sinergia!
+   */
+  private executeSynergySlot2(
+    caster: CasterBall,
+    syn: ElementSynergyDef,
+    mod: ComputedSkillModifiers
+  ): void {
+    const el1 = syn.elements[0];
+    const el2 = syn.elements[1];
+    const side = caster.side;
+    const skMult = (caster.loadout.skillPowerMult ?? 1.0) * mod.powerMult;
+    const sz = mod.sizeMult;
+    const durMult = mod.utilityMult;
+    const pulseDmg = Math.max(6, Math.round(caster.scaledPrimaryDamage * 0.72 * skMult));
+
+    this.audio.playHeal();
+    this.spawnMagicCircle(caster.x, caster.y, Math.round(38 * sz), syn.color, syn.secondaryColor, 0.56);
+    this.spawnShockwave(caster.x, caster.y, Math.round(54 * sz), syn.color, syn.secondaryColor);
+    this.spawnImpact(caster.x, caster.y, mod.hasOvercharge ? 'crit' : 'burst', syn.color, syn.secondaryColor, 0.26);
+
+    if (mod.hasOvercharge || syn.procKind === 'frost_bind' || syn.procKind === 'solar_nova') {
+      caster.clearStatus('freeze');
+      caster.clearStatus('burn');
+      caster.clearStatus('poison');
+    }
+
+    if (syn.procKind === 'runic_aegis') {
+      const sh = caster.addShield(Math.round((24 + caster.maxHp * 0.12) * skMult));
+      if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, syn.color);
+      const blades = 2 + mod.extraCount;
+      const life = Number((3.6 * durMult).toFixed(2));
+      for (let i = 0; i < blades; i++) {
+        this.orbitBlades.push({
+          owner: side,
+          angle: (Math.PI * 2 * i) / blades,
+          radius: Math.round(28 * (0.9 + sz * 0.12)),
+          speed: 6.4,
+          damage: Math.max(5, Math.round(pulseDmg * 0.52)),
+          element: i % 2 === 0 ? el1 : el2,
+          color: syn.color,
+          secondaryColor: syn.secondaryColor,
+          life,
+          maxLife: life,
+          hitCooldown: 0,
+          style: 'rune',
+        });
+      }
+    } else if (syn.procKind === 'solar_nova') {
+      const h = caster.heal(Math.round(caster.maxHp * 0.14 * skMult));
+      if (h > 0) this.spawnFloat(caster.x, caster.y - 12, `+${h} HP`, '#7cf0a8');
+      this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(62 * sz), pulseDmg, el2, Math.round(115 * durMult));
+      caster.addUltCharge(Math.round((14 + mod.extraCount * 6) * skMult));
+    } else if (syn.procKind === 'vampiric_curse') {
+      this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(66 * sz), pulseDmg, el2, Math.round(80 * durMult));
+      const h = caster.heal(Math.round((14 + caster.maxHp * 0.09) * skMult));
+      if (h > 0) this.spawnFloat(caster.x, caster.y - 12, `+${h} DRENO`, syn.secondaryColor);
+      caster.addStatus('haste', 2.4 * durMult);
+    } else if (syn.procKind === 'chain_arc') {
+      caster.addStatus('haste', 3.4 * durMult);
+      caster.addUltCharge(Math.round((16 + mod.extraCount * 6) * skMult));
+      const bolts = 2 + mod.extraCount;
+      for (let i = 0; i < bolts; i++) {
+        const a = caster.aimAngle + (Math.PI * 2 * i) / bolts;
+        this.fireDirectionalLightning(caster, a, Math.round(pulseDmg * 0.8), mod.hasOvercharge);
+      }
+    } else if (syn.procKind === 'frost_bind') {
+      const sh = caster.addShield(Math.round((20 + caster.maxHp * 0.1) * skMult));
+      if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, syn.color);
+      this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(64 * sz), pulseDmg, 'agua', Math.round(125 * durMult));
+    } else {
+      // thermal_burst
+      const sh = caster.addShield(Math.round((18 + caster.maxHp * 0.09) * skMult));
+      if (sh > 0) this.spawnFloat(caster.x, caster.y - 12, `+${sh} ESC`, syn.color);
+      caster.addStatus('haste', 2.5 * durMult);
+      this.pushEnemiesAway(caster, caster.x, caster.y, Math.round(78 * sz), Math.round(145 * durMult));
+      this.applyAreaDamageAround(caster, caster.x, caster.y, Math.round(64 * sz), pulseDmg, el1, Math.round(120 * durMult));
+    }
+  }
+
+  private executeSynergySkill(
+    caster: CasterBall,
+    syn: ElementSynergyDef,
+    angle: number,
+    sx: number,
+    sy: number,
+    tx: number,
+    ty: number,
+    mod: ComputedSkillModifiers
+  ): void {
+    const style = syn.fusedSkill.style;
+    const c1 = syn.color;
+    const c2 = syn.secondaryColor;
+    const el = syn.elements[0];
+    const el2 = syn.elements[1];
+    const fx = syn.fxStyle;
     const side = caster.side;
     const skMult = (caster.loadout.skillPowerMult ?? 1.0) * mod.powerMult;
     const sz = mod.sizeMult;
@@ -836,8 +1355,8 @@ export class GameEngine {
     const dmg = Math.max(10, Math.round(caster.scaledPrimaryDamage * 1.45 * skMult));
     this.audio.playUltimate();
     this.screenShake = Math.max(this.screenShake, 0.12);
-    this.spawnMagicCircle(tx, ty, Math.round(40 * sz), c1, c2, 0.65);
-    this.spawnImpact(tx, ty, 'burst', c1, c2, 0.26);
+    this.spawnMagicCircle(tx, ty, Math.round(42 * sz), c1, c2, 0.68);
+    this.spawnImpact(tx, ty, 'burst', c1, c2, 0.28);
 
     if (style === 'geyser_ring') {
       this.spawnHazard('water', side, el, tx, ty, Math.round(30 * sz), 3.2 * kbMult);
@@ -848,14 +1367,18 @@ export class GameEngine {
         this.projectiles.push(
           new SpellProjectile({
             owner: side,
-            element: el,
+            element: i % 2 === 0 ? el : el2,
+            secondaryElement: i % 2 === 0 ? el2 : el,
             style: i % 2 === 0 ? 'fireball' : 'water_wave',
+            synergyFx: fx,
+            synergyColor: c1,
+            synergyColor2: c2,
             x: sx,
             y: sy,
             vx: Math.cos(a) * 205,
             vy: Math.sin(a) * 205,
             radius: Math.round(7 * sz),
-            visualScale: sz,
+            visualScale: sz * 1.08,
             bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.44),
             life: 1.8,
@@ -872,13 +1395,17 @@ export class GameEngine {
           new SpellProjectile({
             owner: side,
             element: el,
+            secondaryElement: el2,
             style: 'plasma_orb',
+            synergyFx: fx,
+            synergyColor: c1,
+            synergyColor2: c2,
             x: sx,
             y: sy,
             vx: Math.cos(angle + o) * 215,
             vy: Math.sin(angle + o) * 215,
             radius: Math.round(9 * sz),
-            visualScale: sz,
+            visualScale: sz * 1.12,
             bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.56),
             life: 2.1,
@@ -895,13 +1422,17 @@ export class GameEngine {
           new SpellProjectile({
             owner: side,
             element: el,
+            secondaryElement: el2,
             style: 'wind_blade',
+            synergyFx: fx,
+            synergyColor: c1,
+            synergyColor2: c2,
             x: sx,
             y: sy,
             vx: Math.cos(angle + o) * 265,
             vy: Math.sin(angle + o) * 265,
             radius: Math.round(6 * sz),
-            visualScale: sz,
+            visualScale: sz * 1.08,
             damage: Math.round(dmg * 0.45),
             life: 2.1,
             bouncesLeft: 2 + mod.extraBounces,
@@ -921,13 +1452,17 @@ export class GameEngine {
           new SpellProjectile({
             owner: side,
             element: el,
+            secondaryElement: el2,
             style: 'water_wave',
+            synergyFx: fx,
+            synergyColor: c1,
+            synergyColor2: c2,
             x: sx,
             y: sy,
             vx: Math.cos(a) * 225,
             vy: Math.sin(a) * 225,
             radius: Math.round(12 * sz),
-            visualScale: sz,
+            visualScale: sz * 1.15,
             bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.65),
             life: 2.2,
@@ -953,13 +1488,17 @@ export class GameEngine {
           new SpellProjectile({
             owner: side,
             element: 'agua',
+            secondaryElement: el2,
             style: 'ice_shard',
+            synergyFx: fx,
+            synergyColor: c1,
+            synergyColor2: c2,
             x: sx,
             y: sy,
             vx: Math.cos(angle + o) * 245,
             vy: Math.sin(angle + o) * 245,
             radius: Math.round(6 * sz),
-            visualScale: sz,
+            visualScale: sz * 1.1,
             bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.42),
             life: 2.0,
@@ -976,13 +1515,17 @@ export class GameEngine {
           new SpellProjectile({
             owner: side,
             element: el,
+            secondaryElement: el2,
             style: 'crystal_shard',
+            synergyFx: fx,
+            synergyColor: c1,
+            synergyColor2: c2,
             x: sx,
             y: sy,
             vx: Math.cos(angle + o) * 240,
             vy: Math.sin(angle + o) * 240,
             radius: Math.round(6 * sz),
-            visualScale: sz,
+            visualScale: sz * 1.08,
             bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.42),
             life: 2.0,
@@ -991,20 +1534,24 @@ export class GameEngine {
       }
     } else if (style === 'eclipse_judgment') {
       this.spawnHazard('gravity', side, 'sombra', tx, ty, Math.round(32 * sz), 3.0 * kbMult);
-      this.fireBeam(caster, angle - 0.08, Math.round(dmg * 0.65), c1, '#ffffff', Math.round(5 * sz));
-      this.fireBeam(caster, angle + 0.08, Math.round(dmg * 0.65), c2, '#ffffff', Math.round(5 * sz));
+      this.fireBeam(caster, angle - 0.08, Math.round(dmg * 0.65), c1, c2, Math.round(5 * sz));
+      this.fireBeam(caster, angle + 0.08, Math.round(dmg * 0.65), c2, c1, Math.round(5 * sz));
       for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
         this.projectiles.push(
           new SpellProjectile({
             owner: side,
-            element: 'sombra',
+            element: el,
+            secondaryElement: el2,
             style: 'singularity',
+            synergyFx: fx,
+            synergyColor: c1,
+            synergyColor2: c2,
             x: sx,
             y: sy,
-            vx: Math.cos(a) * 145,
-            vy: Math.sin(a) * 145,
+            vx: Math.cos(a) * 155,
+            vy: Math.sin(a) * 155,
             radius: Math.round(11 * sz),
-            visualScale: sz,
+            visualScale: sz * 1.15,
             bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.7),
             life: 2.8,
@@ -1020,14 +1567,18 @@ export class GameEngine {
         this.projectiles.push(
           new SpellProjectile({
             owner: side,
-            element: 'veneno',
+            element: el,
+            secondaryElement: el2,
             style: 'acid_glob',
+            synergyFx: fx,
+            synergyColor: c1,
+            synergyColor2: c2,
             x: sx,
             y: sy,
             vx: Math.cos(angle + o) * 200,
             vy: Math.sin(angle + o) * 200,
             radius: Math.round(8 * sz),
-            visualScale: sz,
+            visualScale: sz * 1.1,
             bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.55),
             life: 2.2,
@@ -1038,7 +1589,7 @@ export class GameEngine {
       this.spawnHazard('gravity', side, el, tx, ty, Math.round(36 * sz), 2.8 * kbMult);
       this.applyAreaDamageAround(caster, tx, ty, Math.round(64 * sz), Math.round(dmg * 0.7), el, Math.round(-110 * kbMult));
       for (const a of this.getSpreadAngles(angle, mod.extraCount)) {
-        this.fireDirectionalLightning(caster, a, Math.round(dmg * 0.65), mod.hasOvercharge);
+        this.fireDirectionalLightning(caster, a, Math.round(dmg * 0.65), mod.hasOvercharge, c1, c2);
       }
     } else if (style === 'abyssal_pyre') {
       this.spawnHazard('fire', side, 'fogo', tx, ty, Math.round(30 * sz), 3.0 * kbMult);
@@ -1049,14 +1600,18 @@ export class GameEngine {
         this.projectiles.push(
           new SpellProjectile({
             owner: side,
-            element: 'sombra',
+            element: el,
+            secondaryElement: el2,
             style: 'void_orb',
+            synergyFx: fx,
+            synergyColor: c1,
+            synergyColor2: c2,
             x: sx,
             y: sy,
             vx: Math.cos(angle + o) * 185,
             vy: Math.sin(angle + o) * 185,
             radius: Math.round(8 * sz),
-            visualScale: sz,
+            visualScale: sz * 1.1,
             bouncesLeft: mod.extraBounces,
             damage: Math.round(dmg * 0.52),
             life: 2.5,
@@ -1069,7 +1624,27 @@ export class GameEngine {
       const cnt = 3 + mod.extraCount;
       for (let i = 0; i < cnt; i++) {
         const o = (i - (cnt - 1) * 0.5) * 0.24;
-        this.fireBeam(caster, angle + o, Math.round(dmg * 0.58), c1, '#ffffff', Math.round(5 * sz));
+        this.fireBeam(caster, angle + o, Math.round(dmg * 0.58), i % 2 === 0 ? c1 : c2, '#ffffff', Math.round(5 * sz));
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: side,
+            element: el,
+            secondaryElement: el2,
+            style: 'plasma_orb',
+            synergyFx: fx,
+            synergyColor: c1,
+            synergyColor2: c2,
+            x: sx,
+            y: sy,
+            vx: Math.cos(angle + o) * 210,
+            vy: Math.sin(angle + o) * 210,
+            radius: Math.round(8 * sz),
+            visualScale: sz * 1.08,
+            bouncesLeft: mod.extraBounces,
+            damage: Math.round(dmg * 0.4),
+            life: 2.0,
+          })
+        );
       }
     }
   }
@@ -1592,7 +2167,7 @@ export class GameEngine {
     if (this.autoCastGap > 0) this.autoCastGap = Math.max(0, this.autoCastGap - dt);
     if (this.store.data.autoCastSkills && this.autoCastGap <= 0 && this.p1?.alive && this.respawnTimer <= 0) {
       for (let i = 0; i < 3; i++) {
-        if (this.skillCooldowns[i] <= 0) {
+        if (this.store.isSkillSlotUnlocked(i as 0 | 1 | 2) && this.skillCooldowns[i] <= 0) {
           if (this.triggerActiveSkill(i as 0 | 1 | 2)) {
             this.autoCastGap = 1.65;
             break;
@@ -1601,8 +2176,10 @@ export class GameEngine {
       }
     }
 
-    // Coliseu equilibrado: oponente P2 também possui e dispara as MESMAS 3 skills e sinergias!
+    // Coliseu equilibrado: oponente P2 libera slots conforme a Rodada & Dificuldade!
     if (this.mode === 'coliseum' && this.p2?.alive && !this.coliseumWinner) {
+      const t = this.store.data.tournament;
+      const p2UnlockedSlots = t.difficulty >= 2 || t.currentRound >= 5 ? 3 : t.currentRound >= 3 ? 2 : 1;
       for (let i = 0; i < 3; i++) {
         if (this.p2SkillCooldowns[i] > 0) {
           this.p2SkillCooldowns[i] = Math.max(0, this.p2SkillCooldowns[i] - dt);
@@ -1610,7 +2187,7 @@ export class GameEngine {
       }
       if (this.p2AutoCastGap > 0) this.p2AutoCastGap = Math.max(0, this.p2AutoCastGap - dt);
       if (this.p2AutoCastGap <= 0) {
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < p2UnlockedSlots; i++) {
           if (this.p2SkillCooldowns[i] <= 0) {
             if (this.triggerActiveSkillFor(this.p2, i as 0 | 1 | 2)) {
               this.p2AutoCastGap = 2.15;
@@ -2466,18 +3043,32 @@ export class GameEngine {
     const isUlt = caster.isUltReady;
     const angle = caster.aimAngle;
     const pal = caster.element.palette;
+    const activeSyn = resolveElementSynergy(caster.elementId, caster.loadout.grimoireElement);
+    const hasSynFusion = Boolean(activeSyn && !activeSyn.isPureResonance);
     const sx = caster.x + Math.cos(angle) * (caster.radius + 6);
     const sy = caster.y + Math.sin(angle) * (caster.radius + 6);
 
     caster.castFlash = isUlt ? 0.32 : 0.18;
     caster.triggerSquash(Math.cos(angle), Math.sin(angle), isUlt ? 0.3 : 0.16);
-    this.spawnBurst(sx, sy, pal.highlight, pal.light, isUlt ? 10 : 5);
+    this.spawnBurst(
+      sx,
+      sy,
+      hasSynFusion && activeSyn ? activeSyn.color : pal.highlight,
+      hasSynFusion && activeSyn ? activeSyn.secondaryColor : pal.light,
+      isUlt ? 10 : 5
+    );
 
     if (isUlt) {
       caster.ultCharge = 0;
       this.audio.playUltimate();
       this.screenShake = Math.max(this.screenShake, 0.14);
-      this.spawnShockwave(caster.x, caster.y, 38, pal.light, pal.mid);
+      this.spawnShockwave(
+        caster.x,
+        caster.y,
+        38,
+        hasSynFusion && activeSyn ? activeSyn.color : pal.light,
+        hasSynFusion && activeSyn ? activeSyn.secondaryColor : pal.mid
+      );
       this.castUlt(caster, angle, sx, sy);
       return;
     }
@@ -2490,6 +3081,47 @@ export class GameEngine {
     const dmg = Math.max(5, Math.round(caster.scaledPrimaryDamage * perScale));
     const angles = this.getSpreadAngles(angle, extra);
     const el = caster.elementId;
+
+    // Se há Sinergia Elemental ativa, o disparo básico também usa o sprite e cores da Sinergia!
+    if (hasSynFusion && activeSyn) {
+      const styleMap: Record<ElementId, SpellProjectile['style']> = {
+        fogo: 'fireball',
+        agua: 'water_wave',
+        terra: 'rock_lance',
+        vento: 'wind_blade',
+        raio: 'solar_bolt',
+        luz: 'solar_bolt',
+        sombra: 'void_orb',
+        veneno: 'acid_glob',
+      };
+      const spd = el === 'vento' ? 245 : el === 'raio' || el === 'luz' ? 225 : 200;
+      for (const a of angles) {
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: caster.side,
+            element: activeSyn.elements[0],
+            secondaryElement: activeSyn.elements[1],
+            style: styleMap[el],
+            synergyFx: activeSyn.fxStyle,
+            synergyColor: activeSyn.color,
+            synergyColor2: activeSyn.secondaryColor,
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd,
+            radius: 8,
+            visualScale: 0.92,
+            damage: dmg,
+            life: 2.3,
+            bouncesLeft: el === 'vento' || activeSyn.elements[1] === 'vento' ? 1 : 0,
+            homingStrength: 0,
+            clashPower: 1.25,
+            knockback: 88,
+          })
+        );
+      }
+      return;
+    }
 
     if (el === 'raio') {
       // Raio direcional reto (sem auto-mira!)
@@ -2556,6 +3188,35 @@ export class GameEngine {
   ): void {
     const dmg = caster.scaledUltDamage;
     const el = caster.elementId;
+    const syn = resolveElementSynergy(el, caster.loadout.grimoireElement);
+    if (syn && !syn.isPureResonance) {
+      // Supremo também assume o visual e as cores da Sinergia Elemental ativa!
+      const offsets = [-0.38, -0.19, 0, 0.19, 0.38];
+      offsets.forEach((o) => {
+        this.projectiles.push(
+          new SpellProjectile({
+            owner: caster.side,
+            element: syn.elements[0],
+            secondaryElement: syn.elements[1],
+            style: 'plasma_orb',
+            synergyFx: syn.fxStyle,
+            synergyColor: syn.color,
+            synergyColor2: syn.secondaryColor,
+            x: sx,
+            y: sy,
+            vx: Math.cos(angle + o) * 220,
+            vy: Math.sin(angle + o) * 220,
+            radius: 9,
+            visualScale: 1.15,
+            damage: Math.round(dmg * 0.72),
+            life: 2.4,
+            bouncesLeft: syn.elements.includes('vento') ? 2 : 1,
+            isUltimate: true,
+          })
+        );
+      });
+      return;
+    }
 
     if (el === 'fogo') {
       [-0.3, 0, 0.3].forEach((o) =>
@@ -2622,7 +3283,9 @@ export class GameEngine {
     caster: CasterBall,
     angle: number,
     damage: number,
-    isUlt: boolean
+    isUlt: boolean,
+    customColor?: string,
+    customCore?: string
   ): void {
     const length = 260;
     const x2 = caster.x + Math.cos(angle) * length;
@@ -2640,8 +3303,8 @@ export class GameEngine {
     pts.push({ x: x2, y: y2 });
     this.lightningBolts.push({
       points: pts,
-      color: isUlt ? '#73eff7' : '#fee761',
-      coreColor: '#ffffff',
+      color: customColor ?? (isUlt ? '#73eff7' : '#fee761'),
+      coreColor: customCore ?? '#ffffff',
       life: 0.22,
       maxLife: 0.22,
       width: isUlt ? 3 : 2,
@@ -2823,7 +3486,14 @@ export class GameEngine {
 
   private onSpellHitMob(p: SpellProjectile, mob: MobEntity): void {
     const pal = getElement(p.element).palette;
-    this.spawnImpact(p.x, p.y, p.isUltimate ? 'burst' : 'hit', pal.light, pal.highlight, p.isUltimate ? 0.28 : 0.2);
+    this.spawnImpact(
+      p.x,
+      p.y,
+      p.isUltimate ? 'burst' : 'hit',
+      p.synergyColor ?? pal.light,
+      p.synergyColor2 ?? pal.highlight,
+      p.isUltimate ? 0.28 : 0.2
+    );
 
     this.damageMob(mob, p.damage, p.element, p.isUltimate, this.p1);
 
@@ -2931,15 +3601,15 @@ export class GameEngine {
     this.p1.addUltCharge(10);
 
     if (mob.isGemMob) {
-      const dust = 5 + Math.floor(Math.random() * 5);
+      const dust = 7 + Math.floor(Math.random() * 5);
       this.store.addGemDust(dust);
       this.gemMineDustEarned += dust;
       this.spawnFloat(mob.x, mob.y - 14, `+${dust} FRAG`, '#73eff7', true);
-      if (Math.random() < 0.26) {
+      if (Math.random() < 0.08) {
         const gem = this.store.grantRandomGem();
         this.gemMineGemsDropped += 1;
-        this.spawnFloat(mob.x, mob.y - 24, 'GEMA!', '#fee761', true);
-        this.callbacks.onLootNotify?.(`Gema obtida: ${gem.kind.toUpperCase()}!`);
+        this.spawnFloat(mob.x, mob.y - 24, 'GEMA T1!', '#fee761', true);
+        this.callbacks.onLootNotify?.(`Gema Bruta encontrada: ${gem.kind.toUpperCase()} T1!`);
       }
       return;
     }
@@ -2966,7 +3636,14 @@ export class GameEngine {
 
   private onSpellHitCaster(p: SpellProjectile, attacker: CasterBall, target: CasterBall): void {
     const pal = getElement(p.element).palette;
-    this.spawnImpact(p.x, p.y, p.isUltimate ? 'burst' : 'hit', pal.light, pal.highlight, p.isUltimate ? 0.28 : 0.2);
+    this.spawnImpact(
+      p.x,
+      p.y,
+      p.isUltimate ? 'burst' : 'hit',
+      p.synergyColor ?? pal.light,
+      p.synergyColor2 ?? pal.highlight,
+      p.isUltimate ? 0.28 : 0.2
+    );
     this.damageCaster(attacker, target, p.element, p.damage, p.knockback, p.isUltimate);
 
     if (p.style === 'fireball' || p.style === 'plasma_orb') {

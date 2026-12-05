@@ -364,38 +364,57 @@ export class CasterBall {
     }
 
     if (cls === 'guerreiro') {
-      const isAxe = arch === 'machado';
-      // Espada / Machado gigante que varre a arena girando em volta do herói
+      const baseLen =
+        arch === 'alabarda'
+          ? 39
+          : arch === 'espada_grande'
+          ? 37
+          : arch === 'sabre'
+          ? 34
+          : arch === 'clava'
+          ? 30
+          : arch === 'machado'
+          ? 31
+          : 33;
+      const baseWidth =
+        arch === 'espada_grande' || arch === 'clava' || arch === 'machado' ? 9.8 : 8.2;
+      const dmgMult =
+        arch === 'espada_grande'
+          ? 1.24
+          : arch === 'clava' || arch === 'machado'
+          ? 1.18
+          : arch === 'alabarda'
+          ? 1.14
+          : 1.08;
+      const kb = arch === 'clava' ? 148 : arch === 'espada_grande' || arch === 'machado' ? 124 : 98;
       out.push(
         makeSeg(
           0,
           'blade',
           aim,
           this.radius + 1,
-          this.radius + Math.round((isAxe ? 30 : 33) * scale),
-          (isAxe ? 9.5 : 8.0) * (0.88 + scale * 0.14),
-          isAxe ? 1.18 : 1.08,
-          isAxe ? 120 : 95,
+          this.radius + Math.round(baseLen * scale),
+          baseWidth * (0.88 + scale * 0.14),
+          dmgMult,
+          kb,
           true
         )
       );
       if (off === 'espada_sec') {
-        // Segunda espada no lado oposto girando em cruz!
         out.push(
           makeSeg(
             1,
             'blade',
             aim + Math.PI,
             this.radius + 1,
-            this.radius + Math.round(28 * scale),
-            7.0 * (0.88 + scale * 0.14),
-            0.9,
-            80,
+            this.radius + Math.round(29 * scale),
+            7.2 * (0.88 + scale * 0.14),
+            0.92,
+            82,
             true
           )
         );
       } else if (off === 'escudo') {
-        // Escudo pesado no lado oposto: bloqueia projéteis, rebate armas e empurra inimigos!
         out.push(
           makeSeg(
             1,
@@ -415,16 +434,17 @@ export class CasterBall {
 
     if (cls === 'assassino') {
       const toxic = off === 'veneno';
+      const isKatana = arch === 'katana';
       out.push(
         makeSeg(
           0,
           'blade',
           aim,
           this.radius + 1,
-          this.radius + Math.round((toxic ? 27 : 25) * scale),
-          6.5 * (0.88 + scale * 0.14),
-          0.96,
-          60,
+          this.radius + Math.round((isKatana ? 31 : toxic ? 27 : 25) * scale),
+          (isKatana ? 7.0 : 6.5) * (0.88 + scale * 0.14),
+          isKatana ? 1.06 : 0.96,
+          isKatana ? 72 : 60,
           true,
           toxic
         )
@@ -436,10 +456,10 @@ export class CasterBall {
             'blade',
             aim + Math.PI,
             this.radius + 1,
-            this.radius + Math.round(23 * scale),
-            6.0 * (0.88 + scale * 0.14),
-            0.86,
-            55,
+            this.radius + Math.round((isKatana ? 26 : 23) * scale),
+            6.2 * (0.88 + scale * 0.14),
+            0.88,
+            58,
             true,
             false
           )

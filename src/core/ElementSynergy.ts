@@ -1,4 +1,5 @@
 import { ElementId, HeroClassId, OffhandKind, OwnedItem } from './types';
+import { SynergyFxStyle } from './SpellSystem';
 
 export type SynergyProcKind =
   | 'thermal_burst'
@@ -22,6 +23,15 @@ export type SynergySkillStyle =
   | 'abyssal_pyre'
   | 'phoenix_nova';
 
+export interface SynergyTransformedSlot {
+  id: string;
+  name: string;
+  shortName: string;
+  cooldown: number;
+  description: string;
+  fxStyle: SynergyFxStyle;
+}
+
 export interface ElementSynergyDef {
   id: string;
   isPureResonance: boolean;
@@ -33,12 +43,16 @@ export interface ElementSynergyDef {
   subAbilityName: string;
   subAbilityDesc: string;
   procKind: SynergyProcKind;
+  fxStyle: SynergyFxStyle;
   bonusDamageMult: number;
   bonusCastSpeed: number;
   bonusCrit: number;
   bonusShield?: number;
   bonusLifesteal?: number;
   bonusExtraProjectiles?: number;
+  /** Rework Sinergia: transforma as 3 habilidades ativas [1], [2] e [3]! */
+  slot1Skill?: SynergyTransformedSlot;
+  slot2Skill?: SynergyTransformedSlot;
   fusedSkill: {
     id: string;
     name: string;
@@ -46,6 +60,108 @@ export interface ElementSynergyDef {
     cooldown: number;
     description: string;
     style: SynergySkillStyle;
+  };
+}
+
+export function getSynergyFxForStyle(style: SynergySkillStyle): SynergyFxStyle {
+  switch (style) {
+    case 'geyser_ring':
+    case 'storm_deluge':
+      return 'steam_crest';
+    case 'magma_meteor':
+    case 'fire_tornado':
+    case 'phoenix_nova':
+      return 'magma_core';
+    case 'plasma_beam':
+    case 'magnetic_collapse':
+      return 'plasma_spear';
+    case 'blizzard_spiral':
+    case 'crystal_prison':
+      return 'frost_star';
+    case 'eclipse_judgment':
+    case 'abyssal_pyre':
+      return 'eclipse_crescent';
+    case 'plague_vortex':
+    default:
+      return 'toxic_vortex';
+  }
+}
+
+function buildSynergySlot1(spec: PairSpec, fxStyle: SynergyFxStyle): SynergyTransformedSlot {
+  const byFx: Record<SynergyFxStyle, { prefix: string; desc: string }> = {
+    steam_crest: {
+      prefix: 'Rajada de',
+      desc: `Dispara ondas fundidas de ${spec.name} que empurram e aplicam ambos os elementos.`,
+    },
+    magma_core: {
+      prefix: 'Núcleo de',
+      desc: `Lança esferas vulcânicas de ${spec.name} com explosão dupla em área.`,
+    },
+    plasma_spear: {
+      prefix: 'Lança de',
+      desc: `Dispara lança energética de ${spec.name} com arco elétrico perfurante.`,
+    },
+    frost_star: {
+      prefix: 'Estrela de',
+      desc: `Arremessa estrelas cristalinas de ${spec.name} que congelam e ricocheteiam.`,
+    },
+    eclipse_crescent: {
+      prefix: 'Crescente de',
+      desc: `Corte crescente bicolor de ${spec.name} com projétil sombrio que drena vida.`,
+    },
+    toxic_vortex: {
+      prefix: 'Espiral de',
+      desc: `Dispara vórtices corrosivos de ${spec.name} que dissolvem escudos e envenenam.`,
+    },
+  };
+  const cfg = byFx[fxStyle];
+  const baseShort = spec.shortName.length <= 8 ? spec.shortName : `${spec.shortName.slice(0, 6)}.`;
+  return {
+    id: `syn1_${spec.id}`,
+    name: `${cfg.prefix} ${spec.shortName}`,
+    shortName: `${baseShort} I`,
+    cooldown: 6.0,
+    description: `[SINERGIA ${spec.name}] ${cfg.desc}`,
+    fxStyle,
+  };
+}
+
+function buildSynergySlot2(spec: PairSpec, fxStyle: SynergyFxStyle): SynergyTransformedSlot {
+  const byProc: Record<SynergyProcKind, { prefix: string; desc: string }> = {
+    thermal_burst: {
+      prefix: 'Pulso de',
+      desc: `Anel explosivo de ${spec.name} que repele hordas, acelera e gera escudo ígneo.`,
+    },
+    chain_arc: {
+      prefix: 'Sobrecarga de',
+      desc: `Aceleração voltaica de ${spec.name} + descarga em anel e carga do Supremo.`,
+    },
+    frost_bind: {
+      prefix: 'Véu de',
+      desc: `Barreira cristalina de ${spec.name} que congela inimigos próximos e purifica debuffs.`,
+    },
+    vampiric_curse: {
+      prefix: 'Pacto de',
+      desc: `Pulso vampírico de ${spec.name} que drena inimigos ao redor e cura o conjurador.`,
+    },
+    runic_aegis: {
+      prefix: 'Égide de',
+      desc: `Escudo massivo de ${spec.name} + 2 orbes orbitais protetores por 3.5s.`,
+    },
+    solar_nova: {
+      prefix: 'Aura de',
+      desc: `Cura 14% HP, purifica debuffs e dispara onda radiante de ${spec.name}.`,
+    },
+  };
+  const cfg = byProc[spec.procKind];
+  const baseShort = spec.shortName.length <= 8 ? spec.shortName : `${spec.shortName.slice(0, 6)}.`;
+  return {
+    id: `syn2_${spec.id}`,
+    name: `${cfg.prefix} ${spec.shortName}`,
+    shortName: `${baseShort} II`,
+    cooldown: 10.2,
+    description: `[SINERGIA ${spec.name}] ${cfg.desc}`,
+    fxStyle,
   };
 }
 
@@ -493,6 +609,7 @@ export function resolveElementSynergy(
       subAbilityName: 'Ressonância Pura',
       subAbilityDesc: '+14% Dano Elemental e +8% Vel. Conjuração (mesmo elemento).',
       procKind: 'thermal_burst',
+      fxStyle: 'magma_core',
       bonusDamageMult: 0.14,
       bonusCastSpeed: 0.08,
       bonusCrit: 0.03,
@@ -509,6 +626,7 @@ export function resolveElementSynergy(
 
   const spec = PAIR_MAP[pairKey(weaponEl, grimoireEl)];
   if (!spec) return null;
+  const fxStyle = getSynergyFxForStyle(spec.skillStyle);
 
   return {
     id: spec.id,
@@ -521,9 +639,12 @@ export function resolveElementSynergy(
     subAbilityName: spec.subAbilityName,
     subAbilityDesc: spec.subAbilityDesc,
     procKind: spec.procKind,
+    fxStyle,
     bonusDamageMult: 0.1,
     bonusCastSpeed: 0.05,
     bonusCrit: 0.05,
+    slot1Skill: buildSynergySlot1(spec, fxStyle),
+    slot2Skill: buildSynergySlot2(spec, fxStyle),
     fusedSkill: {
       id: `syn_${spec.id}`,
       name: spec.skillName,
@@ -554,6 +675,11 @@ export function resolveClassSynergy(
   if (!offhand) return null;
   const oKind: OffhandKind = offhand.offhandKind ?? 'grimorio';
   const oEl: ElementId = offhand.element ?? wEl;
+  const elSyn = resolveElementSynergy(wEl, oEl);
+  const synCol1 = elSyn?.color;
+  const synCol2 = elSyn?.secondaryColor;
+  const synFx = elSyn?.fxStyle;
+  const elTag = elSyn && !elSyn.isPureResonance ? ` · ${elSyn.shortName}` : '';
 
   if (heroClass === 'guerreiro') {
     if (oKind === 'escudo') {
@@ -561,13 +687,14 @@ export function resolveClassSynergy(
         id: 'war_shield',
         isPureResonance: false,
         elements: [wEl, oEl],
-        name: 'Guardião da Égide',
-        shortName: 'Égide',
-        color: '#63d2ff',
-        secondaryColor: '#e8cfa0',
+        name: `Guardião da Égide${elTag}`,
+        shortName: elSyn && !elSyn.isPureResonance ? `Égide ${elSyn.shortName}` : 'Égide',
+        color: synCol1 ?? '#63d2ff',
+        secondaryColor: synCol2 ?? '#e8cfa0',
         subAbilityName: 'Contra-Golpe do Escudo',
-        subAbilityDesc: '+35 Escudo · A cada 4 golpes gera barreira rúnica e repulsa.',
+        subAbilityDesc: '+35 Escudo · Modifica as 3 skills com a fusão elemental da Arma + Escudo.',
         procKind: 'runic_aegis',
+        fxStyle: synFx ?? 'frost_star',
         bonusDamageMult: 0.06,
         bonusCastSpeed: 0,
         bonusCrit: 0.02,
@@ -577,7 +704,7 @@ export function resolveClassSynergy(
           name: 'Julgamento da Égide',
           shortName: 'Égide',
           cooldown: 13.0,
-          description: 'Invoca 3 Escudos Rúnicos orbitais + Pilar Dourado de impacto.',
+          description: 'Invoca 3 Escudos Rúnicos orbitais + Pilar elemental de impacto.',
           style: 'crystal_prison',
         },
       };
@@ -586,13 +713,14 @@ export function resolveClassSynergy(
       id: 'war_dual',
       isPureResonance: false,
       elements: [wEl, oEl],
-      name: 'Fúria das Duas Lâminas',
-      shortName: 'Duas Lâminas',
-      color: '#ff6e3a',
-      secondaryColor: '#ffe37d',
+      name: `Fúria das Duas Lâminas${elTag}`,
+      shortName: elSyn && !elSyn.isPureResonance ? `Dupla ${elSyn.shortName}` : 'Duas Lâminas',
+      color: synCol1 ?? '#ff6e3a',
+      secondaryColor: synCol2 ?? '#ffe37d',
       subAbilityName: 'Dança das Lâminas',
-      subAbilityDesc: '+20% Vel. Ataque e +10% Crítico · Cortes explosivos a cada 4 golpes.',
+      subAbilityDesc: '+20% Vel. Ataque e +10% Crítico · Modifica as 3 skills com cortes bicolores.',
       procKind: 'thermal_burst',
+      fxStyle: synFx ?? 'magma_core',
       bonusDamageMult: 0.12,
       bonusCastSpeed: 0.2,
       bonusCrit: 0.1,
@@ -613,13 +741,14 @@ export function resolveClassSynergy(
         id: 'rng_scope',
         isPureResonance: false,
         elements: [wEl, oEl],
-        name: 'Atirador de Elite',
-        shortName: 'Sniper',
-        color: '#ffe07d',
-        secondaryColor: '#ff5277',
+        name: `Atirador de Elite${elTag}`,
+        shortName: elSyn && !elSyn.isPureResonance ? `Sniper ${elSyn.shortName}` : 'Sniper',
+        color: synCol1 ?? '#ffe07d',
+        secondaryColor: synCol2 ?? '#ff5277',
         subAbilityName: 'Mira Letal',
-        subAbilityDesc: '+22% Crítico e +18% Dano · Dispara raio de precisão a cada 4 acertos.',
+        subAbilityDesc: '+22% Crítico e +18% Dano · Modifica as 3 skills com feixes da sinergia.',
         procKind: 'chain_arc',
+        fxStyle: synFx ?? 'plasma_spear',
         bonusDamageMult: 0.18,
         bonusCastSpeed: 0.04,
         bonusCrit: 0.22,
@@ -637,13 +766,14 @@ export function resolveClassSynergy(
       id: 'rng_quiver',
       isPureResonance: false,
       elements: [wEl, oEl],
-      name: 'Rajada Infinita',
-      shortName: 'Rajada',
-      color: '#63e078',
-      secondaryColor: '#fee761',
+      name: `Rajada Infinita${elTag}`,
+      shortName: elSyn && !elSyn.isPureResonance ? `Rajada ${elSyn.shortName}` : 'Rajada',
+      color: synCol1 ?? '#63e078',
+      secondaryColor: synCol2 ?? '#fee761',
       subAbilityName: 'Aljava Sem Fim',
-      subAbilityDesc: '+1 Flecha Extra por disparo e +14% Vel. Ataque.',
+      subAbilityDesc: '+1 Flecha Extra e +14% Vel. Ataque · Modifica as 3 skills com flechas fundidas.',
       procKind: 'frost_bind',
+      fxStyle: synFx ?? 'steam_crest',
       bonusDamageMult: 0.06,
       bonusCastSpeed: 0.14,
       bonusCrit: 0.06,
@@ -653,7 +783,7 @@ export function resolveClassSynergy(
         name: 'Chuva de 10 Flechas',
         shortName: 'Chuva',
         cooldown: 12.5,
-        description: 'Faz chover 10 flechas elementais do céu em rajada rápida!',
+        description: 'Faz chover 10 flechas elementais fundidas do céu em rajada rápida!',
         style: 'blizzard_spiral',
       },
     };
@@ -665,13 +795,14 @@ export function resolveClassSynergy(
       id: 'asn_poison',
       isPureResonance: false,
       elements: [wEl, oEl],
-      name: 'Ceifador Tóxico',
-      shortName: 'Tóxico',
-      color: '#82f068',
-      secondaryColor: '#b567d4',
+      name: `Ceifador Tóxico${elTag}`,
+      shortName: elSyn && !elSyn.isPureResonance ? `Tóxico ${elSyn.shortName}` : 'Tóxico',
+      color: synCol1 ?? '#82f068',
+      secondaryColor: synCol2 ?? '#b567d4',
       subAbilityName: 'Lâminas Envenenadas',
-      subAbilityDesc: '+12% Vampirismo · Envenena e drena vida dos alvos a cada 4 acertos.',
+      subAbilityDesc: '+12% Vampirismo · Modifica as 3 skills com cortes e adagas da sinergia.',
       procKind: 'vampiric_curse',
+      fxStyle: synFx ?? 'toxic_vortex',
       bonusDamageMult: 0.1,
       bonusCastSpeed: 0.08,
       bonusCrit: 0.08,
@@ -681,7 +812,7 @@ export function resolveClassSynergy(
         name: 'Dança da Praga',
         shortName: 'Praga',
         cooldown: 12.5,
-        description: '3 dashes relâmpago deixando poças ácidas corrosivas + Pilar Necrótico.',
+        description: '3 dashes relâmpago deixando poças corrosivas + Pilar Necrótico.',
         style: 'plague_vortex',
       },
     };
@@ -691,13 +822,14 @@ export function resolveClassSynergy(
     id: 'asn_dual',
     isPureResonance: false,
     elements: [wEl, oEl],
-    name: 'Lâminas Gêmeas',
-    shortName: 'Gêmeas',
-    color: '#ff4778',
-    secondaryColor: '#d182ff',
+    name: `Lâminas Gêmeas${elTag}`,
+    shortName: elSyn && !elSyn.isPureResonance ? `Gêmeas ${elSyn.shortName}` : 'Gêmeas',
+    color: synCol1 ?? '#ff4778',
+    secondaryColor: synCol2 ?? '#d182ff',
     subAbilityName: 'Golpe Duplo Letal',
-    subAbilityDesc: '+18% Crítico e +14% Vel. Ataque · Explode dano sombrio a cada 4 acertos.',
+    subAbilityDesc: '+18% Crítico e +14% Vel. Ataque · Modifica as 3 skills com cortes bicolores.',
     procKind: 'thermal_burst',
+    fxStyle: synFx ?? 'eclipse_crescent',
     bonusDamageMult: 0.12,
     bonusCastSpeed: 0.14,
     bonusCrit: 0.18,

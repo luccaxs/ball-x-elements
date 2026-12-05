@@ -6,12 +6,18 @@
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#110f10",
-  "theme_color": "#1b1817",
+  "theme_color": "#110f10",
   "icons": [
     {
-      "src": "./assets/axio-icon.png",
-      "sizes": "512x512",
+      "src": "./assets/apple-touch-icon.png",
+      "sizes": "180x180",
       "type": "image/png"
+    },
+    {
+      "src": "./assets/game-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
     }
   ]
 }

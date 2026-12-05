@@ -4,6 +4,7 @@ import {
   ElementId,
   EquipSlot,
   GemKind,
+  HeroAscensionId,
   HeroClassId,
   HeroSkinId,
   OffhandKind,
@@ -14,7 +15,13 @@ import {
   SkillId,
   WeaponArchetype,
 } from './types';
-import { getHeroClass, getHeroSkin } from './ClassSkinData';
+import {
+  getHeroAscension,
+  getHeroClass,
+  getHeroSkin,
+  isSkillSlotUnlocked as checkSkillSlotUnlocked,
+  MAX_LEVEL_FOR_REBORN,
+} from './ClassSkinData';
 import {
   DUNGEON_MAPS,
   DungeonMapDef,
@@ -37,9 +44,12 @@ import {
 } from './SkillUpgradeTree';
 import { getWeaponActiveSkills } from './WeaponSkills';
 import {
+  CHEST_CATALOG,
   createColiseumSoul,
   createGem,
   createOwnedItem,
+  GEM_CATALOG,
+  GEM_KINDS,
   generateWeaponShopOffers,
   getEffectiveItemStats,
   getGemBattlePower,
@@ -57,7 +67,7 @@ import {
 
 const STORAGE_KEY = 'ball_x_elements_v5';
 const LEGACY_KEYS = ['ball_x_elements_coliseum_v4'];
-export const GEM_CRAFT_COST = 35;
+export const GEM_CRAFT_COST = 50;
 export const COLISEUM_ROUNDS = 5;
 
 export function getXpForNextLevel(level: number): number {
@@ -121,11 +131,14 @@ export class ProgressStore {
     const gWater = createOwnedItem('g_agua', 'comum', 0);
     const gLightning = createOwnedItem('g_raio', 'comum', 0);
     const aTunic = createOwnedItem('a_tunica_aprendiz', 'comum', 0);
+    const bBoots = createOwnedItem('b_botas_viajante', 'comum', 0);
     const starterGem = createGem('rubi', 1);
 
     return {
       playerName: 'Conjurador',
       heroClass: 'conjurador',
+      ascension: null,
+      rebornCount: 0,
       activeSkin: 'padrao',
       unlockedSkins: ['padrao'],
       heroLevel: 1,
@@ -144,12 +157,14 @@ export class ProgressStore {
         completions: 0,
         roundElements: rollTournamentBracket(),
       },
-      inventory: [wFire, wWater, wWind, gWater, gLightning, aTunic],
+      inventory: [wFire, wWater, wWind, gWater, gLightning, aTunic, bBoots],
       gems: [starterGem],
       equipped: {
         weaponUid: wFire.uid,
         grimoireUid: gWater.uid,
+        helmetUid: null,
         armorUid: aTunic.uid,
+        bootsUid: null,
         ringUid: null,
         amuletUid: null,
         soulUid: null,
@@ -223,6 +238,12 @@ export class ProgressStore {
       if (!parsed.heroClass) {
         parsed.heroClass = 'conjurador';
       }
+      if (parsed.ascension === undefined) {
+        parsed.ascension = null;
+      }
+      if (typeof parsed.rebornCount !== 'number') {
+        parsed.rebornCount = 0;
+      }
       if (!parsed.activeSkin) {
         parsed.activeSkin = 'padrao';
       }
@@ -246,6 +267,11 @@ export class ProgressStore {
         }
       }
       if (!parsed.classGear) parsed.classGear = {};
+      if (parsed.equipped.helmetUid === undefined) parsed.equipped.helmetUid = null;
+      if (parsed.equipped.bootsUid === undefined) parsed.equipped.bootsUid = null;
+      if (!parsed.inventory.some((i) => i.slot === 'boots')) {
+        parsed.inventory.push(createOwnedItem('b_botas_viajante', 'comum', 0));
+      }
       return parsed;
     } catch {
       return this.createDefaultSave();
@@ -258,6 +284,20 @@ export class ProgressStore {
     } catch {
       // ignore
     }
+  }
+
+  public resetAllProgress(): void {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    this.unseenItemUids.clear();
+    this.unseenGemUids.clear();
+    this.shopNotifiedTier = 0;
+    this.coliseumVisited = false;
+    this.data = this.createDefaultSave();
+    this.emit();
   }
 
   public toggleAutoCast(): boolean {
@@ -300,7 +340,7 @@ export class ProgressStore {
 
     if (nextW) this.data.equipped.weaponUid = nextW.uid;
     this.data.equipped.grimoireUid = nextO ? nextO.uid : null;
-    this.data.shopOffers = generateWeaponShopOffers(this.data.maxFloor, cls);
+    this.data.shopOffers = generateWeaponShopOffers(this.data.maxFloor, cls, this.data.heroLevel);
     this.emit();
   }
 
@@ -396,7 +436,16 @@ export class ProgressStore {
   public getEquippedItems(): OwnedItem[] {
     const out: OwnedItem[] = [];
     const eq = this.data.equipped;
-    [eq.weaponUid, eq.grimoireUid, eq.armorUid, eq.ringUid, eq.amuletUid, eq.soulUid].forEach((id) => {
+    [
+      eq.weaponUid,
+      eq.grimoireUid,
+      eq.helmetUid,
+      eq.armorUid,
+      eq.bootsUid,
+      eq.ringUid,
+      eq.amuletUid,
+      eq.soulUid,
+    ].forEach((id) => {
       const it = this.getItem(id);
       if (it) out.push(it);
     });
@@ -408,7 +457,9 @@ export class ProgressStore {
     return (
       eq.weaponUid === uid ||
       eq.grimoireUid === uid ||
+      eq.helmetUid === uid ||
       eq.armorUid === uid ||
+      eq.bootsUid === uid ||
       eq.ringUid === uid ||
       eq.amuletUid === uid ||
       eq.soulUid === uid
@@ -428,10 +479,15 @@ export class ProgressStore {
   public equipItem(uid: string): boolean {
     const item = this.getItem(uid);
     if (!item) return false;
+    if ((item.slot === 'weapon' || item.slot === 'grimoire') && (item.heroClass ?? 'conjurador') !== this.data.heroClass) {
+      return false;
+    }
     this.unseenItemUids.delete(uid);
     if (item.slot === 'weapon') this.data.equipped.weaponUid = item.uid;
     else if (item.slot === 'grimoire') this.data.equipped.grimoireUid = item.uid;
+    else if (item.slot === 'helmet') this.data.equipped.helmetUid = item.uid;
     else if (item.slot === 'armor') this.data.equipped.armorUid = item.uid;
+    else if (item.slot === 'boots') this.data.equipped.bootsUid = item.uid;
     else if (item.slot === 'ring') this.data.equipped.ringUid = item.uid;
     else if (item.slot === 'amulet') this.data.equipped.amuletUid = item.uid;
     else if (item.slot === 'soul') this.data.equipped.soulUid = item.uid;
@@ -493,14 +549,16 @@ export class ProgressStore {
 
   public craftGem(): { ok: boolean; gem?: OwnedGem; msg: string } {
     if (this.data.gemDust < GEM_CRAFT_COST) {
-      return { ok: false, msg: `Precisa de ${GEM_CRAFT_COST} fragmentos!` };
+      return { ok: false, msg: `Precisa de ${GEM_CRAFT_COST} fragmentos para lapidar!` };
     }
     this.data.gemDust -= GEM_CRAFT_COST;
-    const gem = rollRandomGem(this.data.maxFloor + 1);
+    // Lapidação sempre cria Gema Bruta (T1) — funda 3 iguais para Lapidada (T2) e Radiante (T3)!
+    const kind = GEM_KINDS[Math.floor(Math.random() * GEM_KINDS.length)];
+    const gem = createGem(kind, 1);
     this.data.gems.unshift(gem);
     this.unseenGemUids.add(gem.uid);
     this.emit();
-    return { ok: true, gem, msg: 'Nova Gema lapidada!' };
+    return { ok: true, gem, msg: `Lapidou ${GEM_CATALOG[kind].name} Bruta (T1)! Funda 3 p/ T2.` };
   }
 
   /** Retorna grupos fundíveis (3+ gemas não-radiantes do mesmo tipo e tier) */
@@ -663,6 +721,44 @@ export class ProgressStore {
     return { ok: true, msg: `Árvore da skill resetada (+${spent} pts liberados)!` };
   }
 
+  public isSkillSlotUnlocked(slot: 0 | 1 | 2): boolean {
+    return checkSkillSlotUnlocked(slot, this.data.heroLevel, this.data.rebornCount ?? 0);
+  }
+
+  public canReborn(): boolean {
+    return this.data.heroLevel >= MAX_LEVEL_FOR_REBORN;
+  }
+
+  public performReborn(ascensionId: HeroAscensionId): { ok: boolean; msg: string; relicItem?: OwnedItem } {
+    const asc = getHeroAscension(ascensionId);
+    if (!asc) return { ok: false, msg: 'Ascensão inválida.' };
+    if (asc.baseClass !== this.data.heroClass) {
+      return { ok: false, msg: `Mude para ${getHeroClass(asc.baseClass).name} antes de ascender para ${asc.name}!` };
+    }
+    if (this.data.heroLevel < MAX_LEVEL_FOR_REBORN) {
+      return { ok: false, msg: `Alcance o Nível ${MAX_LEVEL_FOR_REBORN} no Coliseu para fazer Reborn!` };
+    }
+
+    const nextReborn = (this.data.rebornCount ?? 0) + 1;
+    this.data.rebornCount = nextReborn;
+    this.data.ascension = ascensionId;
+    this.data.heroLevel = 1;
+    this.data.heroXp = 0;
+    this.data.skillPoints += 4;
+
+    const relicRarity: Rarity = nextReborn >= 2 ? 'lendario' : 'epico';
+    const relic = createOwnedItem(asc.starterWeaponTemplateId, relicRarity, 3);
+    this.data.inventory.unshift(relic);
+    this.data.equipped.weaponUid = relic.uid;
+    this.unseenItemUids.add(relic.uid);
+    this.emit();
+    return {
+      ok: true,
+      relicItem: relic,
+      msg: `${nextReborn}º REBORN CONCLUÍDO! Ascendeu para ${asc.name.toUpperCase()} (+4 pts & ${relic.name} +3)!`,
+    };
+  }
+
   public getUnspentActiveSkillSpecCount(): number {
     const l = this.computePlayerLoadout();
     const active = getWeaponActiveSkills(
@@ -672,11 +768,13 @@ export class ProgressStore {
       l.heroClass ?? this.data.heroClass,
       l.offhandKind,
       l.skillCooldownMult ?? 1,
-      l.skillUpgrades as Record<string, SkillUpgradeAllocation> | undefined
+      l.skillUpgrades as Record<string, SkillUpgradeAllocation> | undefined,
+      l.ascension
     );
     const budget = this.getSkillUpgradeBudget();
     let count = 0;
     for (const sk of active) {
+      if (!this.isSkillSlotUnlocked(sk.slot)) continue;
       if (getSkillPointsSpent(this.getSkillUpgradeAlloc(sk.id)) < budget) {
         count += 1;
       }
@@ -700,18 +798,22 @@ export class ProgressStore {
   }
 
   public refreshShop(): { ok: boolean; msg: string } {
-    const cost = 40;
+    const cost = 45;
     if (this.data.gold < cost) return { ok: false, msg: `Precisa de ${cost} Ouro.` };
     this.data.gold -= cost;
-    this.data.shopOffers = generateWeaponShopOffers(this.data.maxFloor, this.data.heroClass);
+    this.data.shopOffers = generateWeaponShopOffers(this.data.maxFloor, this.data.heroClass, this.data.heroLevel);
     this.emit();
     return { ok: true, msg: 'Mercador reabastecido!' };
   }
 
   public openChest(category: ChestCategory, cost: number): { ok: boolean; item?: OwnedItem; msg: string } {
+    const cfg = CHEST_CATALOG.find((c) => c.id === category);
+    if (cfg && this.data.heroLevel < cfg.minHeroLevel) {
+      return { ok: false, msg: `Desbloqueia no Nível ${cfg.minHeroLevel}! Veja BUILD → TIERS.` };
+    }
     if (this.data.gold < cost) return { ok: false, msg: `Precisa de ${cost} Ouro!` };
     this.data.gold -= cost;
-    const item = rollChestItem(category, this.data.heroClass);
+    const item = rollChestItem(category, this.data.heroClass, this.data.heroLevel);
     this.data.inventory.unshift(item);
     this.unseenItemUids.add(item.uid);
     this.emit();
@@ -759,18 +861,17 @@ export class ProgressStore {
       this.data.gold += goldEarned;
     }
 
-    // 2. Drop de Baús (Chefes têm chance pequena base; Mobs só dropam baú se upar 'chest_hunter'!)
+    // 2. Drop de Baús e Itens escalados pelo NÍVEL DO HERÓI + Caçador de Baús!
     const hunterLvl = this.data.skills.chest_hunter ?? 0;
+    const lvl = this.data.heroLevel;
     const chestChance = isBoss
-      ? Math.min(0.88, 0.25 + hunterLvl * 0.09 + activeMap.chestBonus)
-      : hunterLvl > 0
-      ? Math.min(0.22, 0.025 + hunterLvl * 0.02 + activeMap.chestBonus * 0.35)
-      : 0;
+      ? Math.min(0.76, 0.18 + lvl * 0.014 + hunterLvl * 0.05 + activeMap.chestBonus * 0.65)
+      : Math.min(0.18, 0.012 + lvl * 0.004 + hunterLvl * 0.015 + activeMap.chestBonus * 0.18);
 
     let chestDropped: { category: ChestCategory; item: OwnedItem } | null = null;
     if (Math.random() < chestChance) {
-      const category = rollChestCategoryFromDrop(this.data.floor, hunterLvl, isBoss);
-      const item = rollChestItem(category, this.data.heroClass);
+      const category = rollChestCategoryFromDrop(this.data.floor, hunterLvl, isBoss, lvl);
+      const item = rollChestItem(category, this.data.heroClass, lvl);
       this.data.inventory.unshift(item);
       this.unseenItemUids.add(item.uid);
       chestDropped = { category, item };
@@ -787,7 +888,7 @@ export class ProgressStore {
   }
 
   public grantRandomGem(): OwnedGem {
-    const g = rollRandomGem(this.data.floor);
+    const g = rollRandomGem(this.data.floor, this.data.heroLevel);
     this.data.gems.unshift(g);
     this.unseenGemUids.add(g.uid);
     this.emit();
@@ -812,11 +913,10 @@ export class ProgressStore {
       unlockedMap = nextBiome;
     }
 
-    const droppedGem = Math.random() < 0.42 ? rollRandomGem(this.data.floor) : null;
-    if (droppedGem) {
-      this.data.gems.unshift(droppedGem);
-      this.unseenGemUids.add(droppedGem.uid);
-    }
+    // Ao vencer o andar, concede Fragmentos de Gema para incentivar a Lapidação + Fusão 3→1!
+    const dustBonus = 8 + this.data.floor * 2;
+    this.data.gemDust += dustBonus;
+    const droppedGem: OwnedGem | null = null;
     this.emit();
     return { newFloor: this.data.floor, droppedGem, unlockedMap };
   }
@@ -865,11 +965,17 @@ export class ProgressStore {
     this.data.heroXp += xpEarned;
 
     let leveledUp = false;
-    while (this.data.heroXp >= getXpForNextLevel(this.data.heroLevel)) {
+    while (
+      this.data.heroLevel < MAX_LEVEL_FOR_REBORN &&
+      this.data.heroXp >= getXpForNextLevel(this.data.heroLevel)
+    ) {
       this.data.heroXp -= getXpForNextLevel(this.data.heroLevel);
       this.data.heroLevel += 1;
       this.data.skillPoints += 1;
       leveledUp = true;
+    }
+    if (this.data.heroLevel >= MAX_LEVEL_FOR_REBORN) {
+      this.data.heroXp = getXpForNextLevel(MAX_LEVEL_FOR_REBORN);
     }
 
     let tournamentCompleted = false;
@@ -1037,16 +1143,30 @@ export class ProgressStore {
     const grim = this.getItem(this.data.equipped.grimoireUid);
     const synergy = resolveClassSynergy(this.data.heroClass, weapon, grim);
     const cls = getHeroClass(this.data.heroClass);
+    const rawAsc = getHeroAscension(this.data.ascension);
+    const asc = rawAsc && rawAsc.baseClass === this.data.heroClass ? rawAsc : null;
+    const reborn = this.data.rebornCount ?? 0;
     const items = this.getEquippedItems();
     const sk = this.data.skills;
     const lvlBonus = this.data.heroLevel - 1;
 
-    let bonusHp = lvlBonus * 16 + (sk.root_awaken ?? 0) * 20 + (sk.vitality ?? 0) * 42;
+    let bonusHp =
+      lvlBonus * 16 +
+      reborn * 55 +
+      (sk.root_awaken ?? 0) * 20 +
+      (sk.vitality ?? 0) * 42;
     let bonusShield =
-      cls.bonusShield + (synergy?.bonusShield ?? 0) + (sk.vitality ?? 0) * 12 + (sk.ult_fury ?? 0) * 16;
+      cls.bonusShield +
+      (asc?.bonusShield ?? 0) +
+      reborn * 16 +
+      (synergy?.bonusShield ?? 0) +
+      (sk.vitality ?? 0) * 12 +
+      (sk.ult_fury ?? 0) * 16;
     let damageMult =
       1.0 +
       cls.damageMultBonus +
+      (asc?.damageMultBonus ?? 0) +
+      reborn * 0.16 +
       lvlBonus * 0.03 +
       (sk.root_awaken ?? 0) * 0.06 +
       (sk.power ?? 0) * 0.08 +
@@ -1056,15 +1176,25 @@ export class ProgressStore {
     let castSpeedMult =
       1.0 +
       cls.castSpeedBonus +
+      (asc?.castSpeedBonus ?? 0) +
+      reborn * 0.08 +
       (sk.attack_speed ?? 0) * 0.06 +
       (sk.arcane_surge ?? 0) * 0.05 +
       (synergy?.bonusCastSpeed ?? 0);
     let moveSpeedMult = 1.0 + cls.moveSpeedBonus + (sk.arcane_surge ?? 0) * 0.05;
     let ultChargeMult = 1.0 + (cls.id === 'conjurador' ? 0.15 : 0) + (sk.ult_fury ?? 0) * 0.1;
     let lifesteal =
-      cls.lifestealBonus + (synergy?.bonusLifesteal ?? 0) + (sk.arcane_surge ?? 0) * 0.04;
+      cls.lifestealBonus +
+      (asc?.lifestealBonus ?? 0) +
+      (synergy?.bonusLifesteal ?? 0) +
+      (sk.arcane_surge ?? 0) * 0.04;
     let extraProjectiles = (sk.multishot ?? 0) + (synergy?.bonusExtraProjectiles ?? 0);
-    let critChance = 0.05 + cls.critBonus + (sk.crit_mastery ?? 0) * 0.04 + (synergy?.bonusCrit ?? 0);
+    let critChance =
+      0.05 +
+      cls.critBonus +
+      (asc?.critBonus ?? 0) +
+      (sk.crit_mastery ?? 0) * 0.04 +
+      (synergy?.bonusCrit ?? 0);
 
     for (const it of items) {
       const st = getEffectiveItemStats(it);
@@ -1093,10 +1223,13 @@ export class ProgressStore {
       critChance += gs.critChance;
     }
 
-    bonusHp = Math.round(bonusHp * cls.hpMult + (cls.hpMult - 1) * 180);
+    const totalHpMult = cls.hpMult + (asc?.hpMultBonus ?? 0) + reborn * 0.18;
+    bonusHp = Math.round(bonusHp * totalHpMult + (totalHpMult - 1) * 180);
 
     return {
       heroClass: this.data.heroClass,
+      ascension: asc?.id ?? null,
+      rebornCount: reborn,
       skinId: this.data.activeSkin,
       elementId: weapon.element ?? 'fogo',
       grimoireElement: grim?.element,
@@ -1143,7 +1276,9 @@ export class ProgressStore {
     const slotDefs: { slot: EquipSlot; label: string; uid: string | null }[] = [
       { slot: 'weapon', label: 'Arma', uid: eq.weaponUid },
       { slot: 'grimoire', label: 'Grimório', uid: eq.grimoireUid },
+      { slot: 'helmet', label: 'Elmo', uid: eq.helmetUid },
       { slot: 'armor', label: 'Armadura', uid: eq.armorUid },
+      { slot: 'boots', label: 'Botas', uid: eq.bootsUid },
       { slot: 'ring', label: 'Anel', uid: eq.ringUid },
       { slot: 'amulet', label: 'Amuleto', uid: eq.amuletUid },
       { slot: 'soul', label: 'Alma', uid: eq.soulUid },
@@ -1224,7 +1359,9 @@ export class ProgressStore {
     const buildSlots: Record<EquipSlot, number> = {
       weapon: 0,
       grimoire: 0,
+      helmet: 0,
       armor: 0,
+      boots: 0,
       ring: 0,
       amulet: 0,
       soul: 0,
@@ -1242,14 +1379,16 @@ export class ProgressStore {
     const eqMap: Record<EquipSlot, string | null> = {
       weapon: eq.weaponUid,
       grimoire: eq.grimoireUid,
+      helmet: eq.helmetUid,
       armor: eq.armorUid,
+      boots: eq.bootsUid,
       ring: eq.ringUid,
       amulet: eq.amuletUid,
       soul: eq.soulUid,
     };
     let emptyEquipableCount = 0;
-    (['weapon', 'grimoire', 'armor', 'ring', 'amulet', 'soul'] as EquipSlot[]).forEach((sl) => {
-      if (!eqMap[sl] && d.inventory.some((i) => i.slot === sl)) {
+    (['weapon', 'grimoire', 'helmet', 'armor', 'boots', 'ring', 'amulet', 'soul'] as EquipSlot[]).forEach((sl) => {
+      if (!eqMap[sl] && d.inventory.some((i) => i.slot === sl && ((sl !== 'weapon' && sl !== 'grimoire') || (i.heroClass ?? 'conjurador') === d.heroClass))) {
         emptyEquipableCount += 1;
         if (buildSlots[sl] === 0) buildSlots[sl] = 1;
       }
@@ -1258,7 +1397,9 @@ export class ProgressStore {
     const buildTotal =
       buildSlots.weapon +
       buildSlots.grimoire +
+      buildSlots.helmet +
       buildSlots.armor +
+      buildSlots.boots +
       buildSlots.ring +
       buildSlots.amulet +
       buildSlots.soul;
@@ -1307,7 +1448,7 @@ export class ProgressStore {
   }
 
   public getItemsBySlot(slot: EquipSlot): OwnedItem[] {
-    const rank: Record<Rarity, number> = { lendario: 4, epico: 3, raro: 2, comum: 1 };
+    const rank: Record<Rarity, number> = { mitico: 5, lendario: 4, epico: 3, raro: 2, comum: 1 };
     const activeCls = this.data.heroClass;
     return this.data.inventory
       .filter((i) => {
@@ -1324,6 +1465,31 @@ export class ProgressStore {
         if (r !== 0) return r;
         const t = (b.soulTier ?? 0) - (a.soulTier ?? 0);
         if (t !== 0) return t;
+        return b.upgrade - a.upgrade;
+      });
+  }
+
+  public getFilteredInventory(
+    category: 'all' | 'weapons' | 'armor' | 'boots' | 'accessories'
+  ): OwnedItem[] {
+    const rank: Record<Rarity, number> = { mitico: 5, lendario: 4, epico: 3, raro: 2, comum: 1 };
+    const activeCls = this.data.heroClass;
+    return this.data.inventory
+      .filter((i) => {
+        if ((i.slot === 'weapon' || i.slot === 'grimoire') && (i.heroClass ?? 'conjurador') !== activeCls) {
+          return false;
+        }
+        if (category === 'all') return true;
+        if (category === 'weapons') return i.slot === 'weapon' || i.slot === 'grimoire';
+        if (category === 'armor') return i.slot === 'helmet' || i.slot === 'armor';
+        if (category === 'boots') return i.slot === 'boots';
+        return i.slot === 'ring' || i.slot === 'amulet' || i.slot === 'soul';
+      })
+      .sort((a, b) => {
+        const eq = Number(this.isEquipped(b.uid)) - Number(this.isEquipped(a.uid));
+        if (eq !== 0) return eq;
+        const r = rank[b.rarity] - rank[a.rarity];
+        if (r !== 0) return r;
         return b.upgrade - a.upgrade;
       });
   }

@@ -1,4 +1,5 @@
 import { ElementId, MobWeaponKind } from '../core/types';
+import { SynergyFxStyle } from '../core/SpellSystem';
 
 /**
  * ATLAS DE SPRITES PIXEL ART (armas + efeitos de skills)
@@ -502,17 +503,81 @@ function genThorn(reach: number, p: Pal5, faceted = false): WeaponSprite {
 
 export type HeroWeaponSpriteKind =
   | 'sword'
+  | 'greatsword'
+  | 'sabre'
   | 'offsword'
   | 'axe'
+  | 'club'
+  | 'halberd'
   | 'dagger'
+  | 'katana'
   | 'toxic_dagger'
   | 'claws'
   | 'bow'
   | 'crossbow'
+  | 'pistol'
   | 'staff'
   | 'scepter'
   | 'relic_staff'
   | 'shield';
+
+function genKatana(reach: number, metal: Pal5, accent: Pal5, tier: number): WeaponSprite {
+  const len = reach + 3;
+  const g = new PixelGrid(len + 2, 11);
+  const cy = 5;
+  const tipX = len;
+  const grip = Math.max(4, Math.round(len * 0.22));
+  for (let x = 1; x < 1 + grip; x++) {
+    g.set(x, cy, x % 2 === 0 ? '#1b1420' : accent.d);
+  }
+  const gx = 1 + grip;
+  g.rect(gx, cy - 2, 2, 5, GOLD.m);
+  g.set(gx, cy, accent.l);
+  for (let x = gx + 2; x <= tipX; x++) {
+    const t = (x - gx) / Math.max(1, tipX - gx);
+    const curve = t > 0.55 ? -1 : 0;
+    g.set(x, cy + curve, tier >= 1 && x % 4 === 0 ? accent.l : metal.h);
+    g.set(x, cy + curve + 1, metal.m);
+  }
+  g.set(tipX, cy - 1, accent.h);
+  g.outline();
+  return { canvas: g.toCanvas(), tipX, cy };
+}
+
+function genClub(reach: number, acc: Pal5, tier: number): WeaponSprite {
+  const len = reach + 3;
+  const g = new PixelGrid(len + 2, 15);
+  const cy = 7;
+  const tipX = len;
+  for (let x = 1; x <= tipX - 5; x++) {
+    g.set(x, cy, x % 3 === 0 ? WOOD.l : WOOD.m);
+  }
+  const hx = tipX - 4;
+  g.orb(hx, cy, 4, DARK_IRON);
+  g.set(hx + 3, cy, acc.h);
+  g.set(hx, cy - 4, acc.l);
+  g.set(hx, cy + 4, acc.l);
+  if (tier >= 1) {
+    g.set(hx + 2, cy - 3, GOLD.l);
+    g.set(hx + 2, cy + 3, GOLD.l);
+  }
+  g.outline();
+  return { canvas: g.toCanvas(), tipX, cy };
+}
+
+function genPistol(reach: number, acc: Pal5, tier: number): WeaponSprite {
+  const len = Math.max(14, reach);
+  const g = new PixelGrid(len + 3, 11);
+  const cy = 5;
+  const tipX = len + 1;
+  g.rect(2, cy + 1, 3, 3, WOOD.m);
+  g.rect(4, cy - 1, len - 3, 3, DARK_IRON.m);
+  g.rect(5, cy - 1, len - 5, 1, tier >= 1 ? GOLD.l : STEEL.l);
+  g.set(tipX - 1, cy, acc.h);
+  g.set(tipX - 3, cy, acc.l);
+  g.outline();
+  return { canvas: g.toCanvas(), tipX, cy };
+}
 
 export function getHeroWeaponSprite(kind: HeroWeaponSpriteKind, reach: number, element: ElementId, tier: number): WeaponSprite {
   const r = Math.max(6, Math.round(reach));
@@ -522,12 +587,22 @@ export function getHeroWeaponSprite(kind: HeroWeaponSpriteKind, reach: number, e
     switch (kind) {
       case 'sword':
         return genSword(r, 2, tier >= 2 ? { ...STEEL, h: acc.h } : STEEL, acc, tier);
+      case 'greatsword':
+        return genSword(r, 4, tier >= 1 ? { ...STEEL, h: acc.h } : STEEL, acc, Math.max(1, tier), 0.15, true);
+      case 'sabre':
+        return genKatana(r, STEEL, acc, Math.max(1, tier));
       case 'offsword':
         return genSword(r, 2, STEEL, acc, tier, 0.15);
       case 'axe':
         return genAxe(r, 6, STEEL, acc, tier);
+      case 'club':
+        return genClub(r, acc, tier);
+      case 'halberd':
+        return genAxe(r, 7, tier >= 1 ? { ...STEEL, h: acc.h } : STEEL, acc, Math.max(1, tier));
       case 'dagger':
         return genSword(r, 1, STEEL, acc, tier, 0.2);
+      case 'katana':
+        return genKatana(r, DARK_IRON, acc, Math.max(1, tier));
       case 'toxic_dagger':
         return genSword(r, 1, TOXIC_BLADE, ELEMENT_ACCENT.veneno, Math.max(1, tier), 0.2);
       case 'claws':
@@ -536,6 +611,8 @@ export function getHeroWeaponSprite(kind: HeroWeaponSpriteKind, reach: number, e
         return genBow(r, WOOD, acc, tier);
       case 'crossbow':
         return genBow(r, WOOD, acc, tier, true);
+      case 'pistol':
+        return genPistol(r, acc, tier);
       case 'scepter':
         return genStaff(r, GOLD, acc, tier, 3);
       case 'relic_staff':
@@ -832,6 +909,162 @@ export function getProjectileSprite(style: ProjectileSpriteStyle, element: Eleme
   const hit = FX_CACHE.get(key);
   if (hit) return hit;
   const s = genProjectile(style, ELEMENT_ACCENT[element], f);
+  FX_CACHE.set(key, s);
+  return s;
+}
+
+/**
+ * ASSETS DE ANIMAÇÃO EXCLUSIVOS DE SINERGIA (2 QUADROS · PIXEL ART BICOLOR!)
+ * Fundem as paletas de ambos os elementos da sinergia em sprites animados distintos.
+ */
+function genSynergyProjectile(fx: SynergyFxStyle, p1: Pal5, p2: Pal5, frame: number): FxSprite {
+  switch (fx) {
+    case 'steam_crest': {
+      const S = 17;
+      const g = new PixelGrid(S, S);
+      const c = 8;
+      for (let a = -1.35; a <= 1.35; a += 0.08) {
+        const r1 = 6.2;
+        const r2 = 4.6;
+        g.set(c + Math.cos(a) * r1, c + Math.sin(a) * r1, Math.abs(a) < 0.7 ? p1.h : p1.l);
+        g.set(c + Math.cos(a) * r2, c + Math.sin(a) * r2, a < 0 ? p2.l : p2.m);
+      }
+      g.orb(c + 2, c, 2, frame ? p2 : p1);
+      g.set(c - 4, c + (frame ? -2 : 2), p2.h);
+      g.set(c - 5, c + (frame ? 2 : -2), p1.l);
+      g.outline(p1.o);
+      return { canvas: g.toCanvas(), cx: c + 1, cy: c };
+    }
+    case 'magma_core': {
+      const W = 19;
+      const H = 15;
+      const g = new PixelGrid(W, H);
+      const cy = 7;
+      const hx = 12;
+      g.orb(hx, cy, 4, p1);
+      // Fissuras brilhantes do segundo elemento
+      g.line(hx - 2, cy - 2, hx + 2, cy + 2, p2.h);
+      g.line(hx - 1, cy + 2, hx + 2, cy - 1, p2.l);
+      // Cauda vulcânica flamejante alternada
+      for (let x = 2; x <= hx - 4; x++) {
+        const wave = Math.round(Math.sin(x * 0.9 + frame * 3.1) * 1.6);
+        g.set(x, cy + wave, x % 2 === 0 ? p1.l : p2.l);
+        if (x > 4) g.set(x, cy - wave, p1.m);
+      }
+      g.set(hx + 4, cy + (frame ? -2 : 2), p2.h);
+      g.outline(p1.o);
+      return { canvas: g.toCanvas(), cx: hx, cy };
+    }
+    case 'plasma_spear': {
+      const W = 21;
+      const H = 11;
+      const g = new PixelGrid(W, H);
+      const cy = 5;
+      for (let x = 2; x <= 18; x++) {
+        const half = x >= 16 ? 18 - x : x >= 12 ? 2 : 1;
+        for (let dy = -half; dy <= half; dy++) {
+          const c = dy === 0 ? '#ffffff' : Math.abs(dy) === 1 ? p1.l : p2.m;
+          g.set(x, cy + dy, c);
+        }
+      }
+      // Arcos elétricos do 2º elemento ao longo da haste
+      g.set(6, cy + (frame ? -3 : 3), p2.h);
+      g.set(11, cy + (frame ? 3 : -3), p2.l);
+      g.set(14, cy + (frame ? -3 : 3), p1.h);
+      g.outline(p1.o);
+      return { canvas: g.toCanvas(), cx: 14, cy };
+    }
+    case 'frost_star': {
+      const S = 17;
+      const g = new PixelGrid(S, S);
+      const c = 8;
+      // Estrela cristalina de 4 pontas + diagonais no segundo elemento
+      for (let d = -6; d <= 6; d++) {
+        g.set(c + d, c, Math.abs(d) <= 2 ? '#ffffff' : p1.l);
+        g.set(c, c + d, Math.abs(d) <= 2 ? '#ffffff' : p1.l);
+      }
+      const diag = frame ? 4 : 3;
+      for (let d = -diag; d <= diag; d++) {
+        if (d === 0) continue;
+        g.set(c + d, c + d, p2.l);
+        g.set(c + d, c - d, p2.m);
+      }
+      g.set(c, c, p2.h);
+      g.outline(p1.o);
+      return { canvas: g.toCanvas(), cx: c, cy: c };
+    }
+    case 'eclipse_crescent': {
+      const S = 17;
+      const g = new PixelGrid(S, S);
+      const c = 8;
+      for (let a = -1.5; a <= 1.5; a += 0.07) {
+        g.set(c + Math.cos(a) * 6.4, c + Math.sin(a) * 6.4, p2.h);
+        g.set(c + Math.cos(a) * 5.2, c + Math.sin(a) * 5.2, p1.l);
+        if (Math.abs(a) < 1.1) {
+          g.set(c + Math.cos(a) * 3.9, c + Math.sin(a) * 3.9, p1.d);
+        }
+      }
+      g.set(c + 1, c + (frame ? -2 : 2), p2.l);
+      g.set(c + 2, c, '#ffffff');
+      g.outline(p1.o);
+      return { canvas: g.toCanvas(), cx: c + 1, cy: c };
+    }
+    case 'toxic_vortex':
+    default: {
+      const S = 17;
+      const g = new PixelGrid(S, S);
+      const c = 8;
+      g.orb(c, c, 3, p1);
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI * 2 * i) / 6 + frame * 0.52;
+        const r = i % 2 === 0 ? 5.6 : 4.6;
+        g.set(c + Math.cos(a) * r, c + Math.sin(a) * r, i % 2 === 0 ? p2.h : p2.l);
+        g.set(c + Math.cos(a - 0.35) * (r - 1), c + Math.sin(a - 0.35) * (r - 1), p1.m);
+      }
+      g.set(c, c, '#ffffff');
+      g.outline(p1.o);
+      return { canvas: g.toCanvas(), cx: c, cy: c };
+    }
+  }
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const n = parseInt(clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return `#${c(r)}${c(g)}${c(b)}`;
+}
+
+function pal5FromHex(hex: string): Pal5 {
+  const [r, g, b] = hexToRgb(hex);
+  return {
+    o: rgbToHex(r * 0.22, g * 0.2, b * 0.22),
+    d: rgbToHex(r * 0.52, g * 0.48, b * 0.52),
+    m: rgbToHex(r * 0.86, g * 0.82, b * 0.86),
+    l: hex,
+    h: rgbToHex(r + (255 - r) * 0.68, g + (255 - g) * 0.68, b + (255 - b) * 0.68),
+  };
+}
+
+export function getSynergyProjectileSprite(
+  fx: SynergyFxStyle,
+  primaryEl: ElementId,
+  secondaryEl: ElementId,
+  frame: number,
+  color1?: string,
+  color2?: string
+): FxSprite {
+  const f = frame % 2;
+  const key = `synfx|${fx}|${color1 ?? primaryEl}|${color2 ?? secondaryEl}|${f}`;
+  const hit = FX_CACHE.get(key);
+  if (hit) return hit;
+  const p1 = color1 ? pal5FromHex(color1) : ELEMENT_ACCENT[primaryEl];
+  const p2 = color2 ? pal5FromHex(color2) : ELEMENT_ACCENT[secondaryEl];
+  const s = genSynergyProjectile(fx, p1, p2, f);
   FX_CACHE.set(key, s);
   return s;
 }

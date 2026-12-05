@@ -3,7 +3,7 @@ import { uiIco } from '../render/PixelIcons';
 
 const ASSET_URLS = [
   './assets/axio-logo.png',
-  './assets/axio-icon.png',
+  './assets/game-icon.png',
   './assets/loading-art.jpg',
   './assets/game-logo.png',
 ];
@@ -82,7 +82,7 @@ export function mountBootSequence(
           </button>
 
           <div class="boot-footer">
-            <img src="./assets/axio-icon.png" alt="AXIO" class="boot-mini-ico" />
+            <img src="./assets/game-icon.png" alt="Ball x Elements" class="boot-mini-ico" />
             <span>AXIO SOLUTIONS · BALL x ELEMENTS</span>
           </div>
         </div>

@@ -1,4 +1,5 @@
-import { ActiveSkillDef, ElementId, HeroClassId, OffhandKind, WeaponArchetype } from './types';
+import { ActiveSkillDef, ElementId, HeroAscensionId, HeroClassId, OffhandKind, WeaponArchetype } from './types';
+import { SKILL_SLOT_UNLOCK_LEVELS } from './ClassSkinData';
 import { resolveElementSynergy } from './ElementSynergy';
 import { computeSkillModifiers, SkillUpgradeAllocation } from './SkillUpgradeTree';
 
@@ -408,6 +409,289 @@ const SKILL3_BY_ELEMENT: Record<ElementId, Omit<ActiveSkillDef, 'slot' | 'kind'>
   },
 };
 
+const ASCENSION_SKILL_KITS: Record<HeroAscensionId, SkillTriple> = {
+  necromante: [
+    {
+      id: 'asc_nec_1',
+      name: 'Lança Cadavérica',
+      shortName: 'Cadáver',
+      icon: 'asc_nec_1',
+      cooldown: 4.8,
+      description: '[NECROMANTE] Dispara lança necrótica que corrompe, explode em área e drena vida.',
+      color: '#c475ff',
+      secondaryColor: '#63e078',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_nec_2',
+      name: 'Pacto de Ossos',
+      shortName: 'Pacto',
+      icon: 'asc_nec_2',
+      cooldown: 8.8,
+      description: '[NECROMANTE] Ergue escudo de ossos + invoca 3 Espectros Orbitais drenadores.',
+      color: '#63e078',
+      secondaryColor: '#c475ff',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_nec_3',
+      name: 'Exército do Abismo',
+      shortName: 'Exército',
+      icon: 'asc_nec_3',
+      cooldown: 13.0,
+      description: '[NECROMANTE] Abre vórtice abissal + 4 Espectros + rajada sombria vampírica!',
+      color: '#c475ff',
+      secondaryColor: '#63e078',
+      isSynergy: true,
+    },
+  ],
+  feiticeiro: [
+    {
+      id: 'asc_fei_1',
+      name: 'Tornado de Fogo',
+      shortName: 'Tornado',
+      icon: 'asc_fei_1',
+      cooldown: 4.5,
+      description: '[FEITICEIRO · TAOÍSTA] Dispara tornados flamejantes em leque com explosão dupla.',
+      color: '#ff8a3d',
+      secondaryColor: '#63d2ff',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_fei_2',
+      name: 'Estigma & Cura Celestial',
+      shortName: 'Estigma',
+      icon: 'asc_fei_2',
+      cooldown: 8.6,
+      description: '[FEITICEIRO · TAOÍSTA] Cura 18% HP, purifica, concede escudo e acelera conjuração.',
+      color: '#63d2ff',
+      secondaryColor: '#ffe07d',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_fei_3',
+      name: 'Julgamento Elemental',
+      shortName: 'Julgam.',
+      icon: 'asc_fei_3',
+      cooldown: 13.0,
+      description: '[FEITICEIRO · TAOÍSTA] Chuva de 3 Meteoros + 3 Relâmpagos em cadeia celeste!',
+      color: '#ff8a3d',
+      secondaryColor: '#ffe07d',
+      isSynergy: true,
+    },
+  ],
+  trojan: [
+    {
+      id: 'asc_tro_1',
+      name: 'Scent Sword',
+      shortName: 'Scent',
+      icon: 'asc_tro_1',
+      cooldown: 4.0,
+      description: '[TROJAN] Corte sônico perfurante em arco + onda de choque em linha reta!',
+      color: '#ff5233',
+      secondaryColor: '#ffe07d',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_tro_2',
+      name: 'Ciclone Trojan',
+      shortName: 'Ciclone',
+      icon: 'asc_tro_2',
+      cooldown: 7.4,
+      description: '[TROJAN] Investida furiosa teleguiada + Haste extrema + corte 360° duplo.',
+      color: '#ffe07d',
+      secondaryColor: '#ff5233',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_tro_3',
+      name: 'Fúria de Hércules',
+      shortName: 'Hércules',
+      icon: 'asc_tro_3',
+      cooldown: 11.8,
+      description: '[TROJAN] Salto esmagador com Pilar Rubro + 5 Espadas Orbitais em alta rotação!',
+      color: '#ff5233',
+      secondaryColor: '#ffe07d',
+      isSynergy: true,
+    },
+  ],
+  paladino: [
+    {
+      id: 'asc_pal_1',
+      name: 'Corte Sagrado Colossal',
+      shortName: 'Sagrado',
+      icon: 'asc_pal_1',
+      cooldown: 4.5,
+      description: '[PALADINO] Golpe amplo de Espada Grande que repele hordas e gera escudo.',
+      color: '#f0c85d',
+      secondaryColor: '#73eff7',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_pal_2',
+      name: 'Escudo da Fé',
+      shortName: 'Fé',
+      icon: 'asc_pal_2',
+      cooldown: 8.0,
+      description: '[PALADINO] Investida blindada + Escudo massivo (22% HP) + Purificação total.',
+      color: '#73eff7',
+      secondaryColor: '#f0c85d',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_pal_3',
+      name: 'Julgamento do Superman',
+      shortName: 'Superman',
+      icon: 'asc_pal_3',
+      cooldown: 12.2,
+      description: '[PALADINO] Pilar Divino + Haste sagrada + 4 Escudos Rúnicos Orbitais!',
+      color: '#f0c85d',
+      secondaryColor: '#ffffff',
+      isSynergy: true,
+    },
+  ],
+  arqueiro_celeste: [
+    {
+      id: 'asc_arq_1',
+      name: 'Scatter Shot',
+      shortName: 'Scatter',
+      icon: 'asc_arq_1',
+      cooldown: 3.2,
+      description: '[ARQUEIRO CELESTE] Dispara 5 flechas em leque amplo atravessando a arena!',
+      color: '#63e078',
+      secondaryColor: '#fee761',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_arq_2',
+      name: 'Voo Celestial (Fly)',
+      shortName: 'Voo',
+      icon: 'asc_arq_2',
+      cooldown: 6.0,
+      description: '[ARQUEIRO CELESTE] Salto aéreo evasivo + Velocidade + saraivada de cobertura.',
+      color: '#6be3ff',
+      secondaryColor: '#63e078',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_arq_3',
+      name: 'Rapid Fire Celeste',
+      shortName: 'Rapid',
+      icon: 'asc_arq_3',
+      cooldown: 10.2,
+      description: '[ARQUEIRO CELESTE] Chuva implacável de 14 flechas explosivas do céu!',
+      color: '#63e078',
+      secondaryColor: '#fee761',
+      isSynergy: true,
+    },
+  ],
+  corsario: [
+    {
+      id: 'asc_cor_1',
+      name: 'Tiro de Canhão',
+      shortName: 'Canhão',
+      icon: 'asc_cor_1',
+      cooldown: 3.6,
+      description: '[CORSÁRIO] Disparo perfurante de alto impacto + explosão em área crítica.',
+      color: '#ffe07d',
+      secondaryColor: '#ff5277',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_cor_2',
+      name: 'Dash do Corsário',
+      shortName: 'Corsário',
+      icon: 'asc_cor_2',
+      cooldown: 6.2,
+      description: '[CORSÁRIO] Reposicionamento relâmpago + aceleração + disparo sniper duplo.',
+      color: '#ff5277',
+      secondaryColor: '#ffe07d',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_cor_3',
+      name: 'Bombardeio Orbital',
+      shortName: 'Bombard.',
+      icon: 'asc_cor_3',
+      cooldown: 10.8,
+      description: '[CORSÁRIO] Pilar Laser Orbital gigante + 4 tiros de canhão em leque!',
+      color: '#ffe07d',
+      secondaryColor: '#ff5277',
+      isSynergy: true,
+    },
+  ],
+  ninja: [
+    {
+      id: 'asc_nin_1',
+      name: 'Twofold Blades',
+      shortName: 'Twofold',
+      icon: 'asc_nin_1',
+      cooldown: 3.8,
+      description: '[NINJA] Teleporte relâmpago + corte duplo supersônico de Katana!',
+      color: '#5ad8eb',
+      secondaryColor: '#ff4778',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_nin_2',
+      name: 'Névoa Ninja',
+      shortName: 'Névoa',
+      icon: 'asc_nin_2',
+      cooldown: 7.5,
+      description: '[NINJA] Cura 14% HP + 4 Shurikens/Adagas Orbitais + Velocidade Ninja.',
+      color: '#ff4778',
+      secondaryColor: '#5ad8eb',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_nin_3',
+      name: 'Toxic Fog & Clones',
+      shortName: 'Clones',
+      icon: 'asc_nin_3',
+      cooldown: 11.4,
+      description: '[NINJA] 4 teleportes com clones fantasma deixando névoa letal + pilar final!',
+      color: '#5ad8eb',
+      secondaryColor: '#ff4778',
+      isSynergy: true,
+    },
+  ],
+  renegado: [
+    {
+      id: 'asc_ren_1',
+      name: 'Golpe Traiçoeiro',
+      shortName: 'Traição',
+      icon: 'asc_ren_1',
+      cooldown: 4.0,
+      description: '[RENEGADO] Teleporte crítico nas costas deixando poça corrosiva + dreno.',
+      color: '#d16ba5',
+      secondaryColor: '#82f068',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_ren_2',
+      name: 'Manto das Sombras',
+      shortName: 'Manto',
+      icon: 'asc_ren_2',
+      cooldown: 7.8,
+      description: '[RENEGADO] Purificação + 16% Cura + 3 Adagas Tóxicas Orbitais.',
+      color: '#82f068',
+      secondaryColor: '#d16ba5',
+      isSynergy: true,
+    },
+    {
+      id: 'asc_ren_3',
+      name: 'Sentença do Renegado',
+      shortName: 'Sentença',
+      icon: 'asc_ren_3',
+      cooldown: 11.6,
+      description: '[RENEGADO] 3 execuções venenosas + explosão sombria + Pilar Necrótico!',
+      color: '#d16ba5',
+      secondaryColor: '#82f068',
+      isSynergy: true,
+    },
+  ],
+};
+
 export function getWeaponActiveSkills(
   element: ElementId,
   archetype: WeaponArchetype,
@@ -415,7 +699,8 @@ export function getWeaponActiveSkills(
   heroClass: HeroClassId = 'conjurador',
   offhandKind?: OffhandKind,
   cooldownMult = 1.0,
-  skillUpgrades?: Record<string, SkillUpgradeAllocation>
+  skillUpgrades?: Record<string, SkillUpgradeAllocation>,
+  ascension?: HeroAscensionId | null
 ): [ActiveSkillDef, ActiveSkillDef, ActiveSkillDef] {
   // Cooldowns mais cadenciados por padrão (reduzidos pela árvore geral + árvore individual de cada skill!)
   const cdScale = (heroClass === 'atirador' ? 1.48 : 1.38) * Math.max(0.55, cooldownMult);
@@ -423,6 +708,19 @@ export function getWeaponActiveSkills(
     const mod = computeSkillModifiers(skillUpgrades?.[id]);
     return Number(Math.max(2.2, base * cdScale * mod.cooldownMult).toFixed(1));
   };
+
+  // === SKILLS EXCLUSIVAS DE ASCENSÃO (REBORN NO NV. 20!) ===
+  if (ascension && ASCENSION_SKILL_KITS[ascension]) {
+    const kit = ASCENSION_SKILL_KITS[ascension];
+    const elSyn = resolveElementSynergy(element, grimoireElement);
+    const c1 = elSyn && !elSyn.isPureResonance ? elSyn.color : kit[0].color;
+    const c2 = elSyn && !elSyn.isPureResonance ? elSyn.secondaryColor : kit[0].secondaryColor;
+    return [
+      { ...kit[0], color: c1, secondaryColor: c2, cooldown: scaleCd(kit[0].id, kit[0].cooldown), slot: 0, unlockLevel: 1, kind: 'offensive' },
+      { ...kit[1], color: c2 ?? kit[1].color, secondaryColor: c1, cooldown: scaleCd(kit[1].id, kit[1].cooldown), slot: 1, unlockLevel: 1, kind: 'utility' },
+      { ...kit[2], color: c1, secondaryColor: c2, cooldown: scaleCd(kit[2].id, kit[2].cooldown), slot: 2, unlockLevel: 1, kind: 'signature' },
+    ];
+  }
 
   if (heroClass !== 'conjurador') {
     const kitKey =
@@ -438,41 +736,113 @@ export function getWeaponActiveSkills(
         ? 'asn_poison'
         : 'asn_dual';
     const kit = CLASS_SYNERGY_KITS[kitKey];
+    const hasOffhandSynergy = Boolean(offhandKind);
+    const elSyn = resolveElementSynergy(element, grimoireElement);
+    const dynColor = elSyn?.color;
+    const dynColor2 = elSyn?.secondaryColor;
+    const elPrefix = elSyn && !elSyn.isPureResonance ? `[${elSyn.shortName}] ` : '';
     return [
-      { ...kit[0], cooldown: scaleCd(kit[0].id, kit[0].cooldown), slot: 0, kind: 'offensive' },
-      { ...kit[1], cooldown: scaleCd(kit[1].id, kit[1].cooldown), slot: 1, kind: 'utility' },
-      { ...kit[2], cooldown: scaleCd(kit[2].id, kit[2].cooldown), slot: 2, kind: 'signature' },
+      {
+        ...kit[0],
+        color: dynColor ?? kit[0].color,
+        secondaryColor: dynColor2 ?? kit[0].secondaryColor,
+        description: `${elPrefix}${kit[0].description}`,
+        isSynergy: hasOffhandSynergy,
+        cooldown: scaleCd(kit[0].id, kit[0].cooldown),
+        slot: 0,
+        unlockLevel: SKILL_SLOT_UNLOCK_LEVELS[0],
+        kind: 'offensive',
+      },
+      {
+        ...kit[1],
+        color: dynColor2 ?? kit[1].color,
+        secondaryColor: dynColor ?? kit[1].secondaryColor,
+        description: `${elPrefix}${kit[1].description}`,
+        isSynergy: hasOffhandSynergy,
+        cooldown: scaleCd(kit[1].id, kit[1].cooldown),
+        slot: 1,
+        unlockLevel: SKILL_SLOT_UNLOCK_LEVELS[1],
+        kind: 'utility',
+      },
+      {
+        ...kit[2],
+        color: dynColor ?? kit[2].color,
+        secondaryColor: dynColor2 ?? kit[2].secondaryColor,
+        description: `${elPrefix}${kit[2].description}`,
+        isSynergy: hasOffhandSynergy,
+        cooldown: scaleCd(kit[2].id, kit[2].cooldown),
+        slot: 2,
+        unlockLevel: SKILL_SLOT_UNLOCK_LEVELS[2],
+        kind: 'signature',
+      },
     ];
   }
 
   const synergy = resolveElementSynergy(element, grimoireElement);
-  const slot3: ActiveSkillDef =
-    synergy && !synergy.isPureResonance
-      ? {
-          slot: 2,
-          id: synergy.fusedSkill.id,
-          name: synergy.fusedSkill.name,
-          shortName: synergy.fusedSkill.shortName,
-          icon: 'syn',
-          cooldown: scaleCd(synergy.fusedSkill.id, Math.max(15.0, synergy.fusedSkill.cooldown)),
-          description: `[SINERGIA ${synergy.name}] ${synergy.fusedSkill.description}`,
-          color: synergy.color,
-          secondaryColor: synergy.secondaryColor,
-          isSynergy: true,
-          kind: 'signature',
-        }
-      : {
-          ...SKILL3_BY_ELEMENT[element],
-          cooldown: scaleCd(SKILL3_BY_ELEMENT[element].id, SKILL3_BY_ELEMENT[element].cooldown),
-          slot: 2,
-          kind: 'signature',
-        };
+  // REWORK SINERGIA: Quando há Sinergia Elemental ativa, TODAS AS 3 SKILLS são transformadas!
+  if (synergy && !synergy.isPureResonance && synergy.slot1Skill && synergy.slot2Skill) {
+    const s1 = synergy.slot1Skill;
+    const s2 = synergy.slot2Skill;
+    const s3 = synergy.fusedSkill;
+    return [
+      {
+        slot: 0,
+        unlockLevel: SKILL_SLOT_UNLOCK_LEVELS[0],
+        id: s1.id,
+        name: s1.name,
+        shortName: s1.shortName,
+        icon: s1.id,
+        cooldown: scaleCd(s1.id, s1.cooldown),
+        description: s1.description,
+        color: synergy.color,
+        secondaryColor: synergy.secondaryColor,
+        isSynergy: true,
+        kind: 'offensive',
+      },
+      {
+        slot: 1,
+        unlockLevel: SKILL_SLOT_UNLOCK_LEVELS[1],
+        id: s2.id,
+        name: s2.name,
+        shortName: s2.shortName,
+        icon: s2.id,
+        cooldown: scaleCd(s2.id, s2.cooldown),
+        description: s2.description,
+        color: synergy.secondaryColor,
+        secondaryColor: synergy.color,
+        isSynergy: true,
+        kind: 'utility',
+      },
+      {
+        slot: 2,
+        unlockLevel: SKILL_SLOT_UNLOCK_LEVELS[2],
+        id: s3.id,
+        name: s3.name,
+        shortName: s3.shortName,
+        icon: s3.id,
+        cooldown: scaleCd(s3.id, Math.max(15.0, s3.cooldown)),
+        description: `[SINERGIA ${synergy.name}] ${s3.description}`,
+        color: synergy.color,
+        secondaryColor: synergy.secondaryColor,
+        isSynergy: true,
+        kind: 'signature',
+      },
+    ];
+  }
+
+  const slot3: ActiveSkillDef = {
+    ...SKILL3_BY_ELEMENT[element],
+    cooldown: scaleCd(SKILL3_BY_ELEMENT[element].id, SKILL3_BY_ELEMENT[element].cooldown),
+    slot: 2,
+    unlockLevel: SKILL_SLOT_UNLOCK_LEVELS[2],
+    kind: 'signature',
+  };
 
   const sk1 = SKILL1_BY_ELEMENT[element];
   const sk2 = SKILL2_BY_ARCHETYPE[archetype] ?? SKILL2_BY_ARCHETYPE.cajado!;
   return [
-    { ...sk1, cooldown: scaleCd(sk1.id, sk1.cooldown), slot: 0, kind: 'offensive' },
-    { ...sk2, cooldown: scaleCd(sk2.id, sk2.cooldown), slot: 1, kind: 'utility' },
+    { ...sk1, cooldown: scaleCd(sk1.id, sk1.cooldown), slot: 0, unlockLevel: SKILL_SLOT_UNLOCK_LEVELS[0], kind: 'offensive' },
+    { ...sk2, cooldown: scaleCd(sk2.id, sk2.cooldown), slot: 1, unlockLevel: SKILL_SLOT_UNLOCK_LEVELS[1], kind: 'utility' },
     slot3,
   ];
 }
